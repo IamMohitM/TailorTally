@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Union
 from datetime import datetime
 import io
 
@@ -36,15 +36,63 @@ def parse_datetime_param(dt_str: Optional[str], is_end_of_day: bool = False) -> 
     except Exception:
         return None
 
+def normalize_status_param(status: Optional[str]) -> Optional[str]:
+    if not status:
+        return None
+    cleaned = status.strip()
+    if not cleaned or cleaned.lower() == "all":
+        return None
+    lowered = " ".join(cleaned.lower().replace("_", " ").replace("-", " ").split())
+    status_map = {
+        "pending": "Pending",
+        "in progress": "In Progress",
+        "inprogress": "In Progress",
+        "completed": "Completed",
+    }
+    return status_map.get(lowered, cleaned)
+
+def normalize_int_list(values: Optional[Union[int, List[int]]]) -> List[int]:
+    if values is None:
+        return []
+    raw = [values] if isinstance(values, int) else list(values)
+    result: List[int] = []
+    seen = set()
+    for val in raw:
+        if val is None or val in seen:
+            continue
+        seen.add(val)
+        result.append(val)
+    return result
+
+def normalize_status_list(statuses: Optional[Union[str, List[str]]]) -> List[str]:
+    if not statuses:
+        return []
+    raw_items = [statuses] if isinstance(statuses, str) else list(statuses)
+    result: List[str] = []
+    seen = set()
+    for item in raw_items:
+        if not item:
+            continue
+        for part in str(item).split(","):
+            norm = normalize_status_param(part)
+            if norm and norm not in seen:
+                seen.add(norm)
+                result.append(norm)
+    return result
+
 def calculate_cloth_tally_data(
     db: Session,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    school_id: Optional[int] = None,
-    tailor_id: Optional[int] = None
+    school_id: Optional[Union[int, List[int]]] = None,
+    tailor_id: Optional[Union[int, List[int]]] = None,
+    status: Optional[Union[str, List[str]]] = None
 ) -> Dict[str, Any]:
     start_dt = parse_datetime_param(start_date, is_end_of_day=False)
     end_dt = parse_datetime_param(end_date, is_end_of_day=True)
+    school_ids = normalize_int_list(school_id)
+    tailor_ids = normalize_int_list(tailor_id)
+    statuses = normalize_status_list(status)
 
     orders_query = db.query(models.Order)
 
@@ -52,22 +100,28 @@ def calculate_cloth_tally_data(
         orders_query = orders_query.filter(models.Order.created_at >= start_dt)
     if end_dt:
         orders_query = orders_query.filter(models.Order.created_at <= end_dt)
-    if tailor_id:
-        orders_query = orders_query.filter(models.Order.tailor_id == tailor_id)
+    if tailor_ids:
+        orders_query = orders_query.filter(models.Order.tailor_id.in_(tailor_ids))
+    if statuses:
+        orders_query = orders_query.filter(models.Order.status.in_(statuses))
 
     orders = orders_query.order_by(models.Order.created_at.desc(), models.Order.id.desc()).all()
 
     selected_school_name = "All Schools"
-    if school_id:
-        school_obj = db.query(models.School).filter(models.School.id == school_id).first()
-        if school_obj:
-            selected_school_name = school_obj.name
+    if school_ids:
+        school_objs = db.query(models.School).filter(models.School.id.in_(school_ids)).all()
+        school_name_map = {s.id: s.name for s in school_objs}
+        school_names = [school_name_map[sid] for sid in school_ids if sid in school_name_map]
+        if school_names:
+            selected_school_name = ", ".join(school_names)
 
     selected_tailor_name = "All Tailors"
-    if tailor_id:
-        tailor_obj = db.query(models.Tailor).filter(models.Tailor.id == tailor_id).first()
-        if tailor_obj:
-            selected_tailor_name = tailor_obj.name
+    if tailor_ids:
+        tailor_objs = db.query(models.Tailor).filter(models.Tailor.id.in_(tailor_ids)).all()
+        tailor_name_map = {t.id: t.name for t in tailor_objs}
+        tailor_names = [tailor_name_map[tid] for tid in tailor_ids if tid in tailor_name_map]
+        if tailor_names:
+            selected_tailor_name = ", ".join(tailor_names)
 
     filtered_orders_map = {}
     tailor_map: Dict[int, Dict[str, Any]] = {}
@@ -84,7 +138,7 @@ def calculate_cloth_tally_data(
     for order in orders:
         matching_lines = []
         for line in order.order_lines:
-            if school_id is not None and line.school_id != school_id:
+            if school_ids and line.school_id not in school_ids:
                 continue
             matching_lines.append(line)
 
@@ -304,10 +358,15 @@ def calculate_cloth_tally_data(
         "filters": {
             "start_date": start_date,
             "end_date": end_date,
-            "school_id": school_id,
+            "school_id": school_ids[0] if len(school_ids) == 1 else None,
+            "school_ids": school_ids,
             "school_name": selected_school_name,
-            "tailor_id": tailor_id,
-            "tailor_name": selected_tailor_name
+            "tailor_id": tailor_ids[0] if len(tailor_ids) == 1 else None,
+            "tailor_ids": tailor_ids,
+            "tailor_name": selected_tailor_name,
+            "status": statuses[0] if len(statuses) == 1 else None,
+            "statuses": statuses,
+            "status_label": ", ".join(statuses) if statuses else "All Statuses"
         },
         "overall_summary": overall_summary,
         "tailor_summaries": tailor_summaries,
@@ -318,21 +377,23 @@ def calculate_cloth_tally_data(
 def get_cloth_tally_report(
     start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD or ISO)"),
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD or ISO)"),
-    school_id: Optional[int] = Query(None, description="Filter by school ID"),
-    tailor_id: Optional[int] = Query(None, description="Filter by tailor ID"),
+    school_id: Optional[List[int]] = Query(None, description="Filter by one or more school IDs"),
+    tailor_id: Optional[List[int]] = Query(None, description="Filter by one or more tailor IDs"),
+    status: Optional[List[str]] = Query(None, description="Filter by one or more order statuses (Pending, In Progress, Completed)"),
     db: Session = Depends(get_db)
 ):
-    return calculate_cloth_tally_data(db, start_date, end_date, school_id, tailor_id)
+    return calculate_cloth_tally_data(db, start_date, end_date, school_id, tailor_id, status)
 
 @router.get("/cloth-tally/pdf")
 def get_cloth_tally_pdf(
     start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD or ISO)"),
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD or ISO)"),
-    school_id: Optional[int] = Query(None, description="Filter by school ID"),
-    tailor_id: Optional[int] = Query(None, description="Filter by tailor ID"),
+    school_id: Optional[List[int]] = Query(None, description="Filter by one or more school IDs"),
+    tailor_id: Optional[List[int]] = Query(None, description="Filter by one or more tailor IDs"),
+    status: Optional[List[str]] = Query(None, description="Filter by one or more order statuses (Pending, In Progress, Completed)"),
     db: Session = Depends(get_db)
 ):
-    data = calculate_cloth_tally_data(db, start_date, end_date, school_id, tailor_id)
+    data = calculate_cloth_tally_data(db, start_date, end_date, school_id, tailor_id, status)
 
     filters = data["filters"]
     overall = data["overall_summary"]
@@ -390,7 +451,13 @@ def get_cloth_tally_pdf(
     # Title & Metadata
     story.append(Paragraph('<b>Tailor Tally — Cloth Allocation & Orders Report</b>', title_style))
     period_str = f"{filters['start_date'] or 'Earliest'} to {filters['end_date'] or 'Latest'}" if (filters['start_date'] or filters['end_date']) else "All Historical Orders"
-    meta_text = f"<b>Generated:</b> {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')} | <b>Period:</b> {period_str} | <b>School Filter:</b> {filters['school_name']} | <b>Tailor Filter:</b> {filters['tailor_name']}"
+    meta_text = (
+        f"<b>Generated:</b> {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')} | "
+        f"<b>Period:</b> {period_str} | "
+        f"<b>School Filter:</b> {filters['school_name']} | "
+        f"<b>Tailor Filter:</b> {filters['tailor_name']} | "
+        f"<b>Status Filter:</b> {filters['status_label']}"
+    )
     story.append(Paragraph(meta_text, meta_style))
 
     # 1. Tailor Orders & Material Summary Table
@@ -512,9 +579,19 @@ def get_cloth_tally_pdf(
     doc.build(story)
     pdf_bytes = buf.getvalue()
 
-    school_slug = filters['school_name'].lower().replace(' ', '_').replace('/', '_')
+    if len(filters['school_ids']) == 1:
+        school_slug = filters['school_name'].lower().replace(' ', '_').replace('/', '_')
+    elif len(filters['school_ids']) > 1:
+        school_slug = f"{len(filters['school_ids'])}_schools"
+    else:
+        school_slug = "all_schools"
+
     date_slug = (filters['start_date'] or 'earliest') + '_to_' + (filters['end_date'] or 'latest')
-    filename = f"cloth_tally_report_{school_slug}_{date_slug}.pdf"
+    if filters['statuses']:
+        status_slug = "_".join(s.lower().replace(' ', '_') for s in filters['statuses'])
+        filename = f"cloth_tally_report_{school_slug}_{status_slug}_{date_slug}.pdf"
+    else:
+        filename = f"cloth_tally_report_{school_slug}_{date_slug}.pdf"
 
     return Response(
         content=pdf_bytes,

@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { fetchAPI } from '../api';
 import { useNotification } from '../components/Notification';
+import MultiSelectDropdown from '../components/MultiSelectDropdown';
+
+const STATUS_OPTIONS = [
+  { value: 'Pending', label: 'Pending' },
+  { value: 'In Progress', label: 'In Progress' },
+  { value: 'Completed', label: 'Completed' },
+];
 
 export default function Reports() {
   const { showToast } = useNotification();
@@ -8,8 +15,9 @@ export default function Reports() {
   // Filters State
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [selectedSchoolId, setSelectedSchoolId] = useState('');
-  const [selectedTailorId, setSelectedTailorId] = useState('');
+  const [selectedSchoolIds, setSelectedSchoolIds] = useState([]);
+  const [selectedTailorIds, setSelectedTailorIds] = useState([]);
+  const [selectedStatuses, setSelectedStatuses] = useState([]);
 
   // Dropdown options
   const [schools, setSchools] = useState([]);
@@ -37,18 +45,22 @@ export default function Reports() {
     loadOptions();
   }, []);
 
+  const buildFilterQueryString = () => {
+    const params = new URLSearchParams();
+    if (startDate) params.append('start_date', startDate);
+    if (endDate) params.append('end_date', endDate);
+    selectedSchoolIds.forEach((id) => params.append('school_id', id));
+    selectedTailorIds.forEach((id) => params.append('tailor_id', id));
+    selectedStatuses.forEach((st) => params.append('status', st));
+    const qs = params.toString();
+    return qs ? `?${qs}` : '';
+  };
+
   // Fetch Report Data
   const fetchReport = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      if (startDate) params.append('start_date', startDate);
-      if (endDate) params.append('end_date', endDate);
-      if (selectedSchoolId) params.append('school_id', selectedSchoolId);
-      if (selectedTailorId) params.append('tailor_id', selectedTailorId);
-
-      const qs = params.toString();
-      const endpoint = `/reports/cloth-tally${qs ? `?${qs}` : ''}`;
+      const endpoint = `/reports/cloth-tally${buildFilterQueryString()}`;
       const data = await fetchAPI(endpoint);
       setReportData(data);
     } catch (err) {
@@ -61,13 +73,14 @@ export default function Reports() {
 
   useEffect(() => {
     fetchReport();
-  }, [startDate, endDate, selectedSchoolId, selectedTailorId]);
+  }, [startDate, endDate, selectedSchoolIds, selectedTailorIds, selectedStatuses]);
 
   const handleClearFilters = () => {
     setStartDate('');
     setEndDate('');
-    setSelectedSchoolId('');
-    setSelectedTailorId('');
+    setSelectedSchoolIds([]);
+    setSelectedTailorIds([]);
+    setSelectedStatuses([]);
   };
 
   const toggleTailorOrders = (tailorId) => {
@@ -86,14 +99,7 @@ export default function Reports() {
     showToast("Generating PDF report...", "info");
 
     try {
-      const params = new URLSearchParams();
-      if (startDate) params.append('start_date', startDate);
-      if (endDate) params.append('end_date', endDate);
-      if (selectedSchoolId) params.append('school_id', selectedSchoolId);
-      if (selectedTailorId) params.append('tailor_id', selectedTailorId);
-
-      const qs = params.toString();
-      const downloadUrl = `http://localhost:8000/reports/cloth-tally/pdf${qs ? `?${qs}` : ''}`;
+      const downloadUrl = `http://localhost:8000/reports/cloth-tally/pdf${buildFilterQueryString()}`;
 
       const res = await fetch(downloadUrl);
       if (!res.ok) {
@@ -115,10 +121,18 @@ export default function Reports() {
         }
       }
       if (!filename) {
-        const schoolObj = schools.find(s => String(s.id) === String(selectedSchoolId));
-        const schoolPart = schoolObj ? schoolObj.name.toLowerCase().replace(/[^a-z0-9]/g, '_') : 'all_schools';
+        let schoolPart = 'all_schools';
+        if (selectedSchoolIds.length === 1) {
+          const schoolObj = schools.find((s) => String(s.id) === String(selectedSchoolIds[0]));
+          schoolPart = schoolObj ? schoolObj.name.toLowerCase().replace(/[^a-z0-9]/g, '_') : 'school';
+        } else if (selectedSchoolIds.length > 1) {
+          schoolPart = `${selectedSchoolIds.length}_schools`;
+        }
+        const statusPart = selectedStatuses.length > 0
+          ? `_${selectedStatuses.map((s) => s.toLowerCase().replace(/[^a-z0-9]/g, '_')).join('_')}`
+          : '';
         const datePart = (startDate || 'earliest') + '_to_' + (endDate || 'latest');
-        filename = `cloth_tally_report_${schoolPart}_${datePart}.pdf`;
+        filename = `cloth_tally_report_${schoolPart}${statusPart}_${datePart}.pdf`;
       }
 
       const blobUrl = window.URL.createObjectURL(blob);
@@ -169,7 +183,8 @@ export default function Reports() {
           <button
             className="btn secondary"
             onClick={handlePrint}
-            style={{ padding: '0.45rem 0.9rem', fontSize: '0.85rem' }}
+            disabled={loading}
+            style={{ padding: '0.45rem 0.9rem', fontSize: '0.85rem', cursor: loading ? 'not-allowed' : 'pointer' }}
           >
             🖨️ Print
           </button>
@@ -218,39 +233,37 @@ export default function Reports() {
 
           <div className="flex items-center gap-2" style={{ minWidth: '180px', flex: '1 1 180px' }}>
             <span style={{ fontWeight: '600', color: '#475569' }}>School:</span>
-            <select
-              className="input"
-              style={{ padding: '0.35rem 0.5rem', fontSize: '0.85rem' }}
-              value={selectedSchoolId}
-              onChange={(e) => setSelectedSchoolId(e.target.value)}
-            >
-              <option value="">All Schools</option>
-              {schools.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectDropdown
+              options={schools.map((s) => ({ value: s.id, label: s.name }))}
+              selectedValues={selectedSchoolIds}
+              onChange={setSelectedSchoolIds}
+              allLabel="All Schools"
+              placeholderSearch="Search schools..."
+            />
           </div>
 
           <div className="flex items-center gap-2" style={{ minWidth: '170px', flex: '1 1 170px' }}>
             <span style={{ fontWeight: '600', color: '#475569' }}>Tailor:</span>
-            <select
-              className="input"
-              style={{ padding: '0.35rem 0.5rem', fontSize: '0.85rem' }}
-              value={selectedTailorId}
-              onChange={(e) => setSelectedTailorId(e.target.value)}
-            >
-              <option value="">All Tailors</option>
-              {tailors.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectDropdown
+              options={tailors.map((t) => ({ value: t.id, label: t.name }))}
+              selectedValues={selectedTailorIds}
+              onChange={setSelectedTailorIds}
+              allLabel="All Tailors"
+              placeholderSearch="Search tailors..."
+            />
           </div>
 
-          {(startDate || endDate || selectedSchoolId || selectedTailorId) && (
+          <div className="flex items-center gap-2" style={{ minWidth: '170px', flex: '1 1 170px' }}>
+            <span style={{ fontWeight: '600', color: '#475569' }}>Status:</span>
+            <MultiSelectDropdown
+              options={STATUS_OPTIONS}
+              selectedValues={selectedStatuses}
+              onChange={setSelectedStatuses}
+              allLabel="All Statuses"
+            />
+          </div>
+
+          {(startDate || endDate || selectedSchoolIds.length > 0 || selectedTailorIds.length > 0 || selectedStatuses.length > 0) && (
             <button
               className="btn secondary"
               onClick={handleClearFilters}
@@ -272,7 +285,7 @@ export default function Reports() {
           <div className="print-only" style={{ marginBottom: '1rem', borderBottom: '2px solid #334155', paddingBottom: '0.5rem' }}>
             <h2 style={{ margin: 0, fontSize: '1.3rem' }}>Tailor Tally — Cloth Allocation & Tailor Report</h2>
             <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '2px' }}>
-              Generated on: {new Date().toLocaleString()} | School: {activeFilters.school_name || 'All Schools'} | Tailor: {activeFilters.tailor_name || 'All Tailors'}
+              Generated on: {new Date().toLocaleString()} | Period: {(activeFilters.start_date || activeFilters.end_date) ? `${activeFilters.start_date || 'Earliest'} to ${activeFilters.end_date || 'Latest'}` : 'All Historical Orders'} | School: {activeFilters.school_name || 'All Schools'} | Tailor: {activeFilters.tailor_name || 'All Tailors'} | Status: {activeFilters.status_label || 'All Statuses'}
             </div>
           </div>
 

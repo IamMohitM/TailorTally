@@ -230,3 +230,209 @@ def test_pdf_generation_under_simulated_python38_windows(client):
         # Restore real md5
         hashlib.md5 = real_md5
         hashlib_compat.apply_hashlib_compat_patch()
+
+
+def test_cloth_tally_report_status_filter_and_pdf(client, db):
+    tailor = models.Tailor(name="Status Filter Tailor")
+    school = models.School(name="Status Filter School")
+    product = models.Product(name="Status Filter Shirt")
+    db.add_all([tailor, school, product])
+    db.commit()
+
+    size = models.Size(product_id=product.id, label="L")
+    db.add(size)
+    db.commit()
+
+    # Order 1: In Progress (10 qty, 20.0 req, 22.0 given, 4 delivered)
+    order_ip = models.Order(
+        tailor_id=tailor.id,
+        status="In Progress",
+        created_at=datetime(2026, 4, 1, 10, 0, 0),
+        slip_no="SLIP-IP"
+    )
+    # Order 2: Completed (5 qty, 10.0 req, 10.0 given, 5 delivered)
+    order_comp = models.Order(
+        tailor_id=tailor.id,
+        status="Completed",
+        created_at=datetime(2026, 4, 2, 10, 0, 0),
+        slip_no="SLIP-COMP"
+    )
+    # Order 3: Pending (8 qty, 16.0 req, 16.0 given, 0 delivered)
+    order_pend = models.Order(
+        tailor_id=tailor.id,
+        status="Pending",
+        created_at=datetime(2026, 4, 3, 10, 0, 0),
+        slip_no="SLIP-PEND"
+    )
+    db.add_all([order_ip, order_comp, order_pend])
+    db.commit()
+
+    line_ip = models.OrderLine(
+        order_id=order_ip.id,
+        product_id=product.id,
+        size_id=size.id,
+        school_id=school.id,
+        fabric_width_inches=36,
+        material_req_per_unit=2.0,
+        unit="meters",
+        quantity=10,
+        total_material_req=20.0,
+        given_cloth=22.0
+    )
+    line_comp = models.OrderLine(
+        order_id=order_comp.id,
+        product_id=product.id,
+        size_id=size.id,
+        school_id=school.id,
+        fabric_width_inches=36,
+        material_req_per_unit=2.0,
+        unit="meters",
+        quantity=5,
+        total_material_req=10.0,
+        given_cloth=10.0
+    )
+    line_pend = models.OrderLine(
+        order_id=order_pend.id,
+        product_id=product.id,
+        size_id=size.id,
+        school_id=school.id,
+        fabric_width_inches=36,
+        material_req_per_unit=2.0,
+        unit="meters",
+        quantity=8,
+        total_material_req=16.0,
+        given_cloth=16.0
+    )
+    db.add_all([line_ip, line_comp, line_pend])
+    db.commit()
+
+    db.add_all([
+        models.Delivery(order_line_id=line_ip.id, quantity_delivered=4, date_delivered=datetime(2026, 4, 1, 15, 0, 0)),
+        models.Delivery(order_line_id=line_comp.id, quantity_delivered=5, date_delivered=datetime(2026, 4, 2, 15, 0, 0)),
+    ])
+    db.commit()
+
+    # 1. Filter by In Progress
+    res_ip = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&status=In%20Progress")
+    assert res_ip.status_code == 200
+    data_ip = res_ip.json()
+    assert data_ip["filters"]["status"] == "In Progress"
+    assert data_ip["filters"]["status_label"] == "In Progress"
+    assert data_ip["overall_summary"]["total_orders"] == 1
+    assert data_ip["overall_summary"]["total_pieces_ordered"] == 10
+    assert data_ip["overall_summary"]["total_pieces_delivered"] == 4
+    assert data_ip["overall_summary"]["total_cloth_given"] == 22.0
+    assert len(data_ip["school_details"]) == 1
+    assert len(data_ip["school_details"][0]["items"]) == 1
+    assert data_ip["school_details"][0]["items"][0]["order_status"] == "In Progress"
+
+    # 2. Alias normalization (inprogress -> In Progress)
+    res_alias = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&status=inprogress")
+    assert res_alias.status_code == 200
+    assert res_alias.json()["filters"]["status"] == "In Progress"
+    assert res_alias.json()["overall_summary"]["total_orders"] == 1
+
+    # 3. Filter by Completed
+    res_comp = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&status=Completed")
+    assert res_comp.status_code == 200
+    data_comp = res_comp.json()
+    assert data_comp["filters"]["status"] == "Completed"
+    assert data_comp["overall_summary"]["total_orders"] == 1
+    assert data_comp["overall_summary"]["total_pieces_ordered"] == 5
+    assert data_comp["overall_summary"]["total_pieces_delivered"] == 5
+    assert data_comp["overall_summary"]["total_cloth_given"] == 10.0
+    assert data_comp["school_details"][0]["items"][0]["order_status"] == "Completed"
+
+    # 4. Filter by Pending
+    res_pend = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&status=Pending")
+    assert res_pend.status_code == 200
+    data_pend = res_pend.json()
+    assert data_pend["filters"]["status"] == "Pending"
+    assert data_pend["overall_summary"]["total_orders"] == 1
+    assert data_pend["overall_summary"]["total_pieces_ordered"] == 8
+    assert data_pend["overall_summary"]["total_pieces_delivered"] == 0
+
+    # 5. All statuses (status=All)
+    res_all = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&status=All")
+    assert res_all.status_code == 200
+    data_all = res_all.json()
+    assert data_all["filters"]["status"] is None
+    assert data_all["filters"]["status_label"] == "All Statuses"
+    assert data_all["overall_summary"]["total_orders"] == 3
+
+    # 6. PDF download with status filter
+    res_pdf_ip = client.get(f"/reports/cloth-tally/pdf?tailor_id={tailor.id}&school_id={school.id}&status=In%20Progress")
+    assert res_pdf_ip.status_code == 200
+    assert res_pdf_ip.headers["content-type"] == "application/pdf"
+    assert "_in_progress_" in res_pdf_ip.headers.get("content-disposition", "")
+    assert res_pdf_ip.content.startswith(b"%PDF")
+
+    res_pdf_comp = client.get(f"/reports/cloth-tally/pdf?tailor_id={tailor.id}&school_id={school.id}&status=Completed")
+    assert res_pdf_comp.status_code == 200
+    assert res_pdf_comp.headers["content-type"] == "application/pdf"
+    assert "_completed_" in res_pdf_comp.headers.get("content-disposition", "")
+    assert res_pdf_comp.content.startswith(b"%PDF")
+
+
+def test_cloth_tally_report_multi_select_filters(client, db):
+    t1 = models.Tailor(name="Multi Tailor 1")
+    t2 = models.Tailor(name="Multi Tailor 2")
+    t3 = models.Tailor(name="Multi Tailor 3")
+    s1 = models.School(name="Multi School 1")
+    s2 = models.School(name="Multi School 2")
+    s3 = models.School(name="Multi School 3")
+    product = models.Product(name="Multi Product")
+    db.add_all([t1, t2, t3, s1, s2, s3, product])
+    db.commit()
+
+    size = models.Size(product_id=product.id, label="M")
+    db.add(size)
+    db.commit()
+
+    o1 = models.Order(tailor_id=t1.id, status="Pending", created_at=datetime(2026, 5, 1, 10, 0, 0), slip_no="M-1")
+    o2 = models.Order(tailor_id=t2.id, status="In Progress", created_at=datetime(2026, 5, 2, 10, 0, 0), slip_no="M-2")
+    o3 = models.Order(tailor_id=t3.id, status="Completed", created_at=datetime(2026, 5, 3, 10, 0, 0), slip_no="M-3")
+    db.add_all([o1, o2, o3])
+    db.commit()
+
+    l1 = models.OrderLine(order_id=o1.id, product_id=product.id, size_id=size.id, school_id=s1.id, material_req_per_unit=1.0, unit="meters", quantity=4, total_material_req=4.0, given_cloth=5.0)
+    l2 = models.OrderLine(order_id=o2.id, product_id=product.id, size_id=size.id, school_id=s2.id, material_req_per_unit=1.0, unit="meters", quantity=6, total_material_req=6.0, given_cloth=7.0)
+    l3 = models.OrderLine(order_id=o3.id, product_id=product.id, size_id=size.id, school_id=s3.id, material_req_per_unit=1.0, unit="meters", quantity=10, total_material_req=10.0, given_cloth=10.0)
+    db.add_all([l1, l2, l3])
+    db.commit()
+
+    # 1. Multi-status: Pending + In Progress together
+    res_status = client.get(
+        f"/reports/cloth-tally?tailor_id={t1.id}&tailor_id={t2.id}&tailor_id={t3.id}&status=Pending&status=In%20Progress"
+    )
+    assert res_status.status_code == 200
+    data_st = res_status.json()
+    assert data_st["filters"]["statuses"] == ["Pending", "In Progress"]
+    assert data_st["filters"]["status_label"] == "Pending, In Progress"
+    assert data_st["overall_summary"]["total_orders"] == 2
+    assert data_st["overall_summary"]["total_pieces_ordered"] == 10
+    assert data_st["overall_summary"]["total_cloth_given"] == 12.0
+
+    # 2. Multi-school + multi-tailor
+    res_multi = client.get(
+        f"/reports/cloth-tally?school_id={s1.id}&school_id={s3.id}&tailor_id={t1.id}&tailor_id={t3.id}"
+    )
+    assert res_multi.status_code == 200
+    data_m = res_multi.json()
+    assert data_m["filters"]["school_ids"] == [s1.id, s3.id]
+    assert data_m["filters"]["school_name"] == "Multi School 1, Multi School 3"
+    assert data_m["filters"]["tailor_ids"] == [t1.id, t3.id]
+    assert data_m["filters"]["tailor_name"] == "Multi Tailor 1, Multi Tailor 3"
+    assert data_m["overall_summary"]["total_orders"] == 2
+    assert data_m["overall_summary"]["total_pieces_ordered"] == 14
+
+    # 3. Multi-select PDF export
+    res_pdf = client.get(
+        f"/reports/cloth-tally/pdf?school_id={s1.id}&school_id={s2.id}&tailor_id={t1.id}&tailor_id={t2.id}&status=Pending&status=In%20Progress"
+    )
+    assert res_pdf.status_code == 200
+    assert res_pdf.headers["content-type"] == "application/pdf"
+    disp = res_pdf.headers.get("content-disposition", "")
+    assert "2_schools" in disp
+    assert "pending_in_progress" in disp
+    assert res_pdf.content.startswith(b"%PDF")

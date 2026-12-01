@@ -106,50 +106,10 @@ def delete_size(size_id: int, db: Session = Depends(get_db)):
 
 # --- Material Rules ---
 
-@router.post("/sizes/{size_id}/rules", response_model=schemas.MaterialRule)
-def create_material_rule(size_id: int, rule: schemas.MaterialRuleCreate, db: Session = Depends(get_db)):
-    size = db.query(models.Size).filter(models.Size.id == size_id).first()
-    if not size:
-        raise HTTPException(status_code=404, detail="Size not found")
-
-    db_rule = models.MaterialRule(**rule.dict(), size_id=size_id)
-    db.add(db_rule)
-    db.commit()
-    db.refresh(db_rule)
-    return db_rule
-
-@router.put("/rules/{rule_id}", response_model=schemas.MaterialRule)
-def update_material_rule(rule_id: int, rule: schemas.MaterialRuleCreate, db: Session = Depends(get_db)):
-    db_rule = db.query(models.MaterialRule).filter(models.MaterialRule.id == rule_id).first()
-    if not db_rule:
-        raise HTTPException(status_code=404, detail="Rule not found")
-
-    for key, value in rule.dict().items():
-        setattr(db_rule, key, value)
-    
-    db.commit()
-    db.refresh(db_rule)
-    return db_rule
-
 @router.get("/sizes/{size_id}/rules", response_model=List[schemas.MaterialRule])
 def read_material_rules(size_id: int, db: Session = Depends(get_db)):
     rules = db.query(models.MaterialRule).filter(models.MaterialRule.size_id == size_id).all()
     return rules
-
-@router.delete("/rules/{rule_id}")
-def delete_material_rule(rule_id: int, db: Session = Depends(get_db)):
-    db_rule = db.query(models.MaterialRule).filter(models.MaterialRule.id == rule_id).first()
-    if not db_rule:
-        raise HTTPException(status_code=404, detail="Rule not found")
-    
-    try:
-        db.delete(db_rule)
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
-    
-    return {"message": "Rule deleted successfully"}
 
 # --- Tailors ---
 

@@ -540,9 +540,7 @@ export default function Reports() {
                           </tr>
                         </thead>
                         <tbody>
-                          {groups.map((grp) => {
-                            const isMulti = grp.items.length > 1;
-                            return (
+                          {groups.map((grp) => (
                               <React.Fragment key={grp.group_key}>
                                 {grp.items.map((item) => (
                                   <tr key={item.line_id}>
@@ -578,18 +576,8 @@ export default function Reports() {
                                     <td style={{ textAlign: 'right' }}>
                                       {(item.cloth_used || 0).toFixed(2)} m
                                     </td>
-                                    <td
-                                      style={{
-                                        textAlign: 'right',
-                                        fontWeight: '700',
-                                        color: !isMulti && grp.has_given_cloth
-                                          ? (grp.cloth_in_hand >= 0 ? '#16a34a' : '#dc2626')
-                                          : '#94a3b8'
-                                      }}
-                                    >
-                                      {!isMulti && grp.has_given_cloth
-                                        ? formatSignedMeters(grp.cloth_in_hand)
-                                        : '-'}
+                                    <td style={{ textAlign: 'right', color: '#94a3b8' }}>
+                                      -
                                     </td>
                                     <td style={{ textAlign: 'center' }}>
                                       <span className={`badge ${item.order_status === 'Completed' ? 'badge-success' : item.order_status === 'In Progress' ? 'badge-warning' : 'badge-neutral'}`}>
@@ -599,40 +587,37 @@ export default function Reports() {
                                   </tr>
                                 ))}
 
-                                {isMulti && (
-                                  <tr className="product-subtotal-row" style={{ background: '#f8fafc', fontWeight: '600', borderTop: '1px solid #cbd5e1', borderBottom: '1.5px solid #cbd5e1' }}>
-                                    <td colSpan={4} style={{ textAlign: 'right', color: '#334155', fontSize: '0.8rem' }}>
-                                      Subtotal — {grp.product_name} (#{grp.order_id}):
-                                    </td>
-                                    <td style={{ textAlign: 'center' }}>
-                                      {grp.total_pieces_delivered} / {grp.total_pieces_ordered}
-                                    </td>
-                                    <td style={{ textAlign: 'right' }}>
-                                      {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} m` : '-'}
-                                    </td>
-                                    <td style={{ textAlign: 'right' }}>
-                                      {grp.total_cloth_required.toFixed(2)} m
-                                    </td>
-                                    <td style={{ textAlign: 'right' }}>
-                                      {grp.total_cloth_used.toFixed(2)} m
-                                    </td>
-                                    <td
-                                      style={{
-                                        textAlign: 'right',
-                                        fontWeight: '700',
-                                        color: grp.has_given_cloth
-                                          ? (grp.cloth_in_hand >= 0 ? '#16a34a' : '#dc2626')
-                                          : '#94a3b8'
-                                      }}
-                                    >
-                                      {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand) : '-'}
-                                    </td>
-                                    <td></td>
-                                  </tr>
-                                )}
+                                <tr className="product-subtotal-row" style={{ background: '#f8fafc', fontWeight: '600', borderTop: '1px solid #cbd5e1', borderBottom: '1.5px solid #cbd5e1' }}>
+                                  <td colSpan={4} style={{ textAlign: 'right', color: '#334155', fontSize: '0.8rem' }}>
+                                    Subtotal — {grp.product_name} (#{grp.order_id}):
+                                  </td>
+                                  <td style={{ textAlign: 'center' }}>
+                                    {grp.total_pieces_delivered} / {grp.total_pieces_ordered}
+                                  </td>
+                                  <td style={{ textAlign: 'right' }}>
+                                    {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} m` : '-'}
+                                  </td>
+                                  <td style={{ textAlign: 'right' }}>
+                                    {grp.total_cloth_required.toFixed(2)} m
+                                  </td>
+                                  <td style={{ textAlign: 'right' }}>
+                                    {grp.total_cloth_used.toFixed(2)} m
+                                  </td>
+                                  <td
+                                    style={{
+                                      textAlign: 'right',
+                                      fontWeight: '700',
+                                      color: grp.has_given_cloth
+                                        ? (grp.cloth_in_hand >= 0 ? '#16a34a' : '#dc2626')
+                                        : '#94a3b8'
+                                    }}
+                                  >
+                                    {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand) : '-'}
+                                  </td>
+                                  <td></td>
+                                </tr>
                               </React.Fragment>
-                            );
-                          })}
+                          ))}
                         </tbody>
                         <tfoot>
                           <tr style={{ background: '#f1f5f9', fontWeight: '700', borderTop: '2px solid #cbd5e1' }}>
@@ -682,9 +667,7 @@ export default function Reports() {
                   </tr>
                 </thead>
                 <tbody>
-                  {allProductGroups.map((grp) => {
-                    const isMulti = grp.items.length > 1;
-                    return (
+                  {allProductGroups.map((grp) => (
                       <React.Fragment key={grp.group_key}>
                         {grp.items.map((item) => (
                           <tr key={item.line_id}>
@@ -711,40 +694,35 @@ export default function Reports() {
                             <td style={{ textAlign: 'right' }}>
                               {(item.cloth_used || 0).toFixed(2)} m
                             </td>
-                            <td style={{ textAlign: 'right', fontWeight: !isMulti ? '700' : '400' }}>
-                              {!isMulti && grp.has_given_cloth
-                                ? formatSignedMeters(grp.cloth_in_hand)
-                                : '-'}
+                            <td style={{ textAlign: 'right' }}>
+                              -
                             </td>
                             <td style={{ textAlign: 'center' }}>{item.order_status}</td>
                           </tr>
                         ))}
-                        {isMulti && (
-                          <tr className="product-subtotal-row">
-                            <td colSpan={5} style={{ textAlign: 'right', fontWeight: '700' }}>
-                              Subtotal: {grp.product_name} (#{grp.order_id})
-                            </td>
-                            <td style={{ textAlign: 'center', fontWeight: '700' }}>
-                              {grp.total_pieces_delivered} / {grp.total_pieces_ordered}
-                            </td>
-                            <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                              {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} m` : '-'}
-                            </td>
-                            <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                              {grp.total_cloth_required.toFixed(2)} m
-                            </td>
-                            <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                              {grp.total_cloth_used.toFixed(2)} m
-                            </td>
-                            <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                              {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand) : '-'}
-                            </td>
-                            <td></td>
-                          </tr>
-                        )}
+                        <tr className="product-subtotal-row">
+                          <td colSpan={5} style={{ textAlign: 'right', fontWeight: '700' }}>
+                            Subtotal: {grp.product_name} (#{grp.order_id})
+                          </td>
+                          <td style={{ textAlign: 'center', fontWeight: '700' }}>
+                            {grp.total_pieces_delivered} / {grp.total_pieces_ordered}
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                            {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} m` : '-'}
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                            {grp.total_cloth_required.toFixed(2)} m
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                            {grp.total_cloth_used.toFixed(2)} m
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                            {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand) : '-'}
+                          </td>
+                          <td></td>
+                        </tr>
                       </React.Fragment>
-                    );
-                  })}
+                  ))}
                 </tbody>
                 <tfoot>
                   <tr className="print-grand-total-row">

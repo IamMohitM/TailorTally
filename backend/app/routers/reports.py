@@ -608,7 +608,6 @@ def get_cloth_tally_pdf(
         subtotal_row_indices: List[int] = []
 
         for grp in product_groups:
-            is_multi = len(grp["items"]) > 1
             for it in grp["items"]:
                 order_lbl = f"#{it['order_id']}"
                 if it['slip_no']:
@@ -619,10 +618,7 @@ def get_cloth_tally_pdf(
                 given_str = f"{it['given_cloth']:.2f} m" if it['given_cloth'] is not None else "-"
                 req_str = f"{it['total_material_req']:.2f} m"
                 used_str = f"{it['cloth_used']:.2f} m"
-                if is_multi:
-                    in_hand_str = "-"
-                else:
-                    in_hand_str = fmt_signed_m(grp['cloth_in_hand']) if grp['has_given_cloth'] else "-"
+                in_hand_str = "-"
 
                 s_rows.append([
                     Paragraph(xml_escape(it['school_name']), cell_style),
@@ -638,23 +634,22 @@ def get_cloth_tally_pdf(
                     it['order_status']
                 ])
 
-            if is_multi:
-                sub_idx = len(s_rows)
-                subtotal_row_indices.append(sub_idx)
-                sub_label = f"Subtotal: {grp['product_name']} (#{grp['order_id']})"
-                s_rows.append([
-                    '',
-                    '',
-                    '',
-                    '',
-                    Paragraph(xml_escape(sub_label), cell_bold_style),
-                    f"{grp['total_pieces_delivered']} / {grp['total_pieces_ordered']}",
-                    f"{grp['total_cloth_given']:.2f} m" if grp['has_given_cloth'] else '-',
-                    f"{grp['total_cloth_required']:.2f} m",
-                    f"{grp['total_cloth_used']:.2f} m",
-                    fmt_signed_m(grp['cloth_in_hand']) if grp['has_given_cloth'] else '-',
-                    ''
-                ])
+            sub_idx = len(s_rows)
+            subtotal_row_indices.append(sub_idx)
+            sub_label = f"Subtotal: {grp['product_name']} (#{grp['order_id']})"
+            s_rows.append([
+                '',
+                '',
+                '',
+                '',
+                Paragraph(xml_escape(sub_label), cell_bold_style),
+                f"{grp['total_pieces_delivered']} / {grp['total_pieces_ordered']}",
+                f"{grp['total_cloth_given']:.2f} m" if grp['has_given_cloth'] else '-',
+                f"{grp['total_cloth_required']:.2f} m",
+                f"{grp['total_cloth_used']:.2f} m",
+                fmt_signed_m(grp['cloth_in_hand']) if grp['has_given_cloth'] else '-',
+                ''
+            ])
 
         # Grand Total Row
         s_rows.append([

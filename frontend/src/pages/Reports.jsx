@@ -166,16 +166,22 @@ export default function Reports() {
   const overall = reportData?.overall_summary || {};
   const tailorsList = reportData?.tailor_summaries || [];
   const schoolsList = reportData?.school_details || [];
+  const allProductGroups = reportData?.all_product_groups || [];
   const activeFilters = reportData?.filters || {};
 
+  const formatSignedMeters = (val) => {
+    const num = Number(val || 0);
+    return `${num >= 0 ? '+' : ''}${num.toFixed(2)} m`;
+  };
+
   return (
-    <div className="reports-page" style={{ maxWidth: '1200px', margin: '0 auto', paddingBottom: '2rem' }}>
+    <div className="reports-page" style={{ maxWidth: '1280px', margin: '0 auto', paddingBottom: '2rem' }}>
       {/* Top Header & Actions */}
       <div className="no-print flex justify-between items-center flex-wrap gap-3 mb-4" style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '0.75rem' }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.5rem', color: '#1e293b' }}>Cloth Tally Report</h1>
           <p style={{ margin: '2px 0 0 0', color: '#64748b', fontSize: '0.85rem' }}>
-            Tally fabric given to tailors against order requirements and track school delivery progress
+            Tally fabric given to tailors against ordered requirements, delivered usage, and cloth still in hand
           </p>
         </div>
 
@@ -281,21 +287,21 @@ export default function Reports() {
         </div>
       ) : (
         <div id="report-printable-area">
-          {/* Print-only Document Title */}
-          <div className="print-only" style={{ marginBottom: '1rem', borderBottom: '2px solid #334155', paddingBottom: '0.5rem' }}>
-            <h2 style={{ margin: 0, fontSize: '1.3rem' }}>Tailor Tally — Cloth Allocation & Tailor Report</h2>
-            <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '2px' }}>
-              Generated on: {new Date().toLocaleString()} | Period: {(activeFilters.start_date || activeFilters.end_date) ? `${activeFilters.start_date || 'Earliest'} to ${activeFilters.end_date || 'Latest'}` : 'All Historical Orders'} | School: {activeFilters.school_name || 'All Schools'} | Tailor: {activeFilters.tailor_name || 'All Tailors'} | Status: {activeFilters.status_label || 'All Statuses'}
+          {/* Print-only Compact Document Title */}
+          <div className="print-only report-print-header">
+            <h2 style={{ margin: 0, fontSize: '12pt' }}>Tailor Tally — Cloth Allocation &amp; Orders Report</h2>
+            <div style={{ fontSize: '7.5pt', color: '#475569', marginTop: '2px' }}>
+              Generated: {new Date().toLocaleDateString('en-GB')} {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} | Period: {(activeFilters.start_date || activeFilters.end_date) ? `${activeFilters.start_date || 'Earliest'} to ${activeFilters.end_date || 'Latest'}` : 'All Historical Orders'} | School: {activeFilters.school_name || 'All Schools'} | Tailor: {activeFilters.tailor_name || 'All Tailors'} | Status: {activeFilters.status_label || 'All Statuses'}
             </div>
           </div>
 
-          {/* Section 1: Single Tailor Summary Table (includes Total row, without Schools Assigned column) */}
-          <div className="card mb-4" style={{ padding: '1rem', border: '1px solid #e2e8f0' }}>
-            <div className="flex justify-between items-center mb-3">
+          {/* Section 1: Single Tailor Summary Table */}
+          <div className="card mb-4 report-summary-card" style={{ padding: '1rem', border: '1px solid #e2e8f0' }}>
+            <div className="flex justify-between items-center mb-3 report-section-header">
               <h2 style={{ margin: 0, fontSize: '1.05rem', color: '#0f172a', fontWeight: '700' }}>
-                1. Tailor Orders & Material Summary
+                1. Tailor Orders &amp; Material Summary
               </h2>
-              <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
+              <span className="badge badge-neutral no-print" style={{ fontSize: '0.75rem' }}>
                 {tailorsList.length} Tailor(s) Active
               </span>
             </div>
@@ -312,8 +318,9 @@ export default function Reports() {
                       <th>Tailor Name</th>
                       <th style={{ textAlign: 'center' }}>Orders</th>
                       <th style={{ textAlign: 'right' }}>Cloth Given</th>
-                      <th style={{ textAlign: 'right' }}>Cloth Req.</th>
-                      <th style={{ textAlign: 'right' }}>Balance</th>
+                      <th style={{ textAlign: 'right' }}>Req. (Ord)</th>
+                      <th style={{ textAlign: 'right' }}>Used (Del)</th>
+                      <th style={{ textAlign: 'right' }}>In Hand</th>
                       <th style={{ textAlign: 'center' }}>Garments (Del / Ord)</th>
                       <th style={{ textAlign: 'center' }}>Completion</th>
                       <th className="no-print" style={{ textAlign: 'center' }}>Details</th>
@@ -322,13 +329,14 @@ export default function Reports() {
                   <tbody>
                     {tailorsList.map((t) => {
                       const isExpanded = expandedTailors[t.tailor_id];
+                      const inHand = t.cloth_in_hand ?? 0;
                       return (
                         <React.Fragment key={t.tailor_id}>
                           <tr>
                             <td>
                               <strong>{t.tailor_name}</strong>
                               {t.phone && (
-                                <span style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '6px' }}>({t.phone})</span>
+                                <span className="no-print" style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '6px' }}>({t.phone})</span>
                               )}
                             </td>
                             <td style={{ textAlign: 'center' }}>{t.orders_count}</td>
@@ -338,14 +346,17 @@ export default function Reports() {
                             <td style={{ textAlign: 'right' }}>
                               {t.total_cloth_required.toFixed(2)} m
                             </td>
+                            <td style={{ textAlign: 'right' }}>
+                              {(t.total_cloth_used || 0).toFixed(2)} m
+                            </td>
                             <td
                               style={{
                                 textAlign: 'right',
                                 fontWeight: '700',
-                                color: t.cloth_balance >= 0 ? '#16a34a' : '#dc2626'
+                                color: inHand >= 0 ? '#16a34a' : '#dc2626'
                               }}
                             >
-                              {t.cloth_balance >= 0 ? '+' : ''}{t.cloth_balance.toFixed(2)} m
+                              {formatSignedMeters(inHand)}
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <strong>{t.total_pieces_delivered}</strong> / {t.total_pieces_ordered}
@@ -374,10 +385,10 @@ export default function Reports() {
                             </td>
                           </tr>
 
-                          {/* Expandable Order Breakdown for Tailor */}
+                          {/* Expandable Order Breakdown for Tailor (Screen Only) */}
                           {isExpanded && (
-                            <tr>
-                              <td colSpan={8} style={{ background: '#f8fafc', padding: '8px 12px' }}>
+                            <tr className="no-print">
+                              <td colSpan={9} style={{ background: '#f8fafc', padding: '8px 12px' }}>
                                 <div style={{ fontWeight: '600', marginBottom: '4px', fontSize: '0.8rem', color: '#475569' }}>
                                   Assigned Orders for {t.tailor_name}:
                                 </div>
@@ -390,31 +401,40 @@ export default function Reports() {
                                       <th>Schools</th>
                                       <th>Status</th>
                                       <th style={{ textAlign: 'right' }}>Cloth Given</th>
-                                      <th style={{ textAlign: 'right' }}>Cloth Req.</th>
+                                      <th style={{ textAlign: 'right' }}>Req. (Ord)</th>
+                                      <th style={{ textAlign: 'right' }}>Used (Del)</th>
+                                      <th style={{ textAlign: 'right' }}>In Hand</th>
                                       <th style={{ textAlign: 'center' }}>Pieces (Del / Ord)</th>
                                     </tr>
                                   </thead>
                                   <tbody>
-                                    {t.orders.map((ord) => (
-                                      <tr key={ord.order_id}>
-                                        <td>
-                                          <a href={`/orders/${ord.order_id}`} style={{ color: '#2563eb', fontWeight: '600' }}>
-                                            #{ord.order_id}
-                                          </a>
-                                        </td>
-                                        <td>{ord.slip_no}</td>
-                                        <td>{ord.created_at}</td>
-                                        <td>{ord.schools.join(', ') || '-'}</td>
-                                        <td>
-                                          <span className={`badge ${ord.status === 'Completed' ? 'badge-success' : ord.status === 'In Progress' ? 'badge-warning' : 'badge-neutral'}`}>
-                                            {ord.status}
-                                          </span>
-                                        </td>
-                                        <td style={{ textAlign: 'right' }}>{ord.cloth_given.toFixed(2)} m</td>
-                                        <td style={{ textAlign: 'right' }}>{ord.cloth_required.toFixed(2)} m</td>
-                                        <td style={{ textAlign: 'center' }}>{ord.pieces_delivered} / {ord.pieces_ordered}</td>
-                                      </tr>
-                                    ))}
+                                    {t.orders.map((ord) => {
+                                      const ordInHand = ord.cloth_in_hand ?? (ord.cloth_given - (ord.cloth_used || 0));
+                                      return (
+                                        <tr key={ord.order_id}>
+                                          <td>
+                                            <a href={`/orders/${ord.order_id}`} style={{ color: '#2563eb', fontWeight: '600' }}>
+                                              #{ord.order_id}
+                                            </a>
+                                          </td>
+                                          <td>{ord.slip_no}</td>
+                                          <td>{ord.created_at}</td>
+                                          <td>{ord.schools.join(', ') || '-'}</td>
+                                          <td>
+                                            <span className={`badge ${ord.status === 'Completed' ? 'badge-success' : ord.status === 'In Progress' ? 'badge-warning' : 'badge-neutral'}`}>
+                                              {ord.status}
+                                            </span>
+                                          </td>
+                                          <td style={{ textAlign: 'right' }}>{ord.cloth_given.toFixed(2)} m</td>
+                                          <td style={{ textAlign: 'right' }}>{ord.cloth_required.toFixed(2)} m</td>
+                                          <td style={{ textAlign: 'right' }}>{(ord.cloth_used || 0).toFixed(2)} m</td>
+                                          <td style={{ textAlign: 'right', fontWeight: '600', color: ordInHand >= 0 ? '#16a34a' : '#dc2626' }}>
+                                            {formatSignedMeters(ordInHand)}
+                                          </td>
+                                          <td style={{ textAlign: 'center' }}>{ord.pieces_delivered} / {ord.pieces_ordered}</td>
+                                        </tr>
+                                      );
+                                    })}
                                   </tbody>
                                 </table>
                               </td>
@@ -431,13 +451,14 @@ export default function Reports() {
                       <td style={{ textAlign: 'center' }}>{overall.total_orders || 0}</td>
                       <td style={{ textAlign: 'right' }}>{(overall.total_cloth_given || 0).toFixed(2)} m</td>
                       <td style={{ textAlign: 'right' }}>{(overall.total_cloth_required || 0).toFixed(2)} m</td>
+                      <td style={{ textAlign: 'right' }}>{(overall.total_cloth_used || 0).toFixed(2)} m</td>
                       <td
                         style={{
                           textAlign: 'right',
-                          color: (overall.net_cloth_balance || 0) >= 0 ? '#16a34a' : '#dc2626'
+                          color: (overall.net_cloth_in_hand || 0) >= 0 ? '#16a34a' : '#dc2626'
                         }}
                       >
-                        {(overall.net_cloth_balance || 0) >= 0 ? '+' : ''}{(overall.net_cloth_balance || 0).toFixed(2)} m
+                        {formatSignedMeters(overall.net_cloth_in_hand || 0)}
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         {overall.total_pieces_delivered || 0} / {overall.total_pieces_ordered || 0}
@@ -455,11 +476,11 @@ export default function Reports() {
             )}
           </div>
 
-          {/* Section 2: School Breakdown (Details for each school given) */}
-          <div className="mb-4">
+          {/* Section 2 (Screen Only): School Breakdown Cards with Per-Product Subtotals */}
+          <div className="mb-4 screen-only">
             <div className="flex justify-between items-center mb-3">
               <h2 style={{ margin: 0, fontSize: '1.05rem', color: '#0f172a', fontWeight: '700' }}>
-                2. School Breakdown & Allocations
+                2. School Breakdown &amp; Allocations
               </h2>
               <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
                 {schoolsList.length} School Group(s)
@@ -471,113 +492,282 @@ export default function Reports() {
                 No school items found matching the selected filter.
               </div>
             ) : (
-              schoolsList.map((school) => (
-                <div key={school.school_id ?? 'unassigned'} className="card mb-3" style={{ padding: '0.85rem', border: '1px solid #e2e8f0' }}>
-                  {/* School Header */}
-                  <div className="flex justify-between items-center flex-wrap gap-2 pb-2 mb-2" style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <div className="flex items-center gap-2">
-                      <span style={{ fontSize: '1rem', fontWeight: '700', color: '#1e293b' }}>
-                        🏫 {school.school_name}
-                      </span>
-                      <span className="badge badge-neutral" style={{ fontSize: '0.72rem' }}>
-                        {school.total_orders} Orders
-                      </span>
+              schoolsList.map((school) => {
+                const groups = school.product_groups || [];
+                const schoolInHand = school.cloth_in_hand ?? 0;
+                return (
+                  <div key={school.school_id ?? 'unassigned'} className="card mb-3" style={{ padding: '0.85rem', border: '1px solid #e2e8f0' }}>
+                    {/* School Header */}
+                    <div className="flex justify-between items-center flex-wrap gap-2 pb-2 mb-2" style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <div className="flex items-center gap-2">
+                        <span style={{ fontSize: '1rem', fontWeight: '700', color: '#1e293b' }}>
+                          🏫 {school.school_name}
+                        </span>
+                        <span className="badge badge-neutral" style={{ fontSize: '0.72rem' }}>
+                          {school.total_orders} Orders
+                        </span>
+                      </div>
+
+                      <div className="flex items-center flex-wrap gap-3 text-xs" style={{ color: '#475569' }}>
+                        <span>Tailors: <strong>{school.tailors_involved.join(', ') || '-'}</strong></span>
+                        <span>Given: <strong>{school.total_cloth_given.toFixed(2)} m</strong></span>
+                        <span>Req: <strong>{school.total_cloth_required.toFixed(2)} m</strong></span>
+                        <span>Used: <strong>{(school.total_cloth_used || 0).toFixed(2)} m</strong></span>
+                        <span>
+                          In Hand:{' '}
+                          <strong style={{ color: schoolInHand >= 0 ? '#16a34a' : '#dc2626' }}>
+                            {formatSignedMeters(schoolInHand)}
+                          </strong>
+                        </span>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs" style={{ color: '#475569' }}>
-                      <span>Tailors: <strong>{school.tailors_involved.join(', ') || '-'}</strong></span>
-                      <span>Given: <strong>{school.total_cloth_given.toFixed(2)} m</strong></span>
-                      <span>Req: <strong>{school.total_cloth_required.toFixed(2)} m</strong></span>
-                      <span>
-                        Variance:{' '}
-                        <strong style={{ color: school.cloth_balance >= 0 ? '#16a34a' : '#dc2626' }}>
-                          {school.cloth_balance >= 0 ? '+' : ''}{school.cloth_balance.toFixed(2)} m
-                        </strong>
-                      </span>
+                    {/* School Items Table grouped by Order + Product */}
+                    <div className="table-responsive">
+                      <table className="report-table">
+                        <thead>
+                          <tr>
+                            <th>Order</th>
+                            <th>Date</th>
+                            <th>Tailor</th>
+                            <th>Product &amp; Size</th>
+                            <th style={{ textAlign: 'center' }}>Qty (Del / Ord)</th>
+                            <th style={{ textAlign: 'right' }}>Cloth Given</th>
+                            <th style={{ textAlign: 'right' }}>Req. (Ord)</th>
+                            <th style={{ textAlign: 'right' }}>Used (Del)</th>
+                            <th style={{ textAlign: 'right' }}>In Hand</th>
+                            <th style={{ textAlign: 'center' }}>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {groups.map((grp) => {
+                            const isMulti = grp.items.length > 1;
+                            return (
+                              <React.Fragment key={grp.group_key}>
+                                {grp.items.map((item) => (
+                                  <tr key={item.line_id}>
+                                    <td>
+                                      <a href={`/orders/${item.order_id}`} style={{ color: '#2563eb', fontWeight: '600' }}>
+                                        #{item.order_id}
+                                      </a>
+                                      {item.slip_no && (
+                                        <span style={{ color: '#64748b', fontSize: '0.75rem', marginLeft: '4px' }}>
+                                          ({item.slip_no})
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td style={{ fontSize: '0.8rem', color: '#64748b' }}>{item.order_date}</td>
+                                    <td>{item.tailor_name}</td>
+                                    <td>
+                                      <strong>{item.product_name}</strong> - {item.size_label}
+                                      {item.fabric_width_inches && (
+                                        <span style={{ fontSize: '0.72rem', color: '#64748b', marginLeft: '4px' }}>
+                                          ({item.fabric_width_inches}")
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td style={{ textAlign: 'center' }}>
+                                      <strong>{item.delivered_qty}</strong> / {item.quantity}
+                                    </td>
+                                    <td style={{ textAlign: 'right', fontWeight: '600' }}>
+                                      {item.given_cloth !== null ? `${item.given_cloth.toFixed(2)} m` : '-'}
+                                    </td>
+                                    <td style={{ textAlign: 'right' }}>
+                                      {item.total_material_req.toFixed(2)} m
+                                    </td>
+                                    <td style={{ textAlign: 'right' }}>
+                                      {(item.cloth_used || 0).toFixed(2)} m
+                                    </td>
+                                    <td
+                                      style={{
+                                        textAlign: 'right',
+                                        fontWeight: '700',
+                                        color: !isMulti && grp.has_given_cloth
+                                          ? (grp.cloth_in_hand >= 0 ? '#16a34a' : '#dc2626')
+                                          : '#94a3b8'
+                                      }}
+                                    >
+                                      {!isMulti && grp.has_given_cloth
+                                        ? formatSignedMeters(grp.cloth_in_hand)
+                                        : '-'}
+                                    </td>
+                                    <td style={{ textAlign: 'center' }}>
+                                      <span className={`badge ${item.order_status === 'Completed' ? 'badge-success' : item.order_status === 'In Progress' ? 'badge-warning' : 'badge-neutral'}`}>
+                                        {item.order_status}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+
+                                {isMulti && (
+                                  <tr className="product-subtotal-row" style={{ background: '#f8fafc', fontWeight: '600', borderTop: '1px solid #cbd5e1', borderBottom: '1.5px solid #cbd5e1' }}>
+                                    <td colSpan={4} style={{ textAlign: 'right', color: '#334155', fontSize: '0.8rem' }}>
+                                      Subtotal — {grp.product_name} (#{grp.order_id}):
+                                    </td>
+                                    <td style={{ textAlign: 'center' }}>
+                                      {grp.total_pieces_delivered} / {grp.total_pieces_ordered}
+                                    </td>
+                                    <td style={{ textAlign: 'right' }}>
+                                      {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} m` : '-'}
+                                    </td>
+                                    <td style={{ textAlign: 'right' }}>
+                                      {grp.total_cloth_required.toFixed(2)} m
+                                    </td>
+                                    <td style={{ textAlign: 'right' }}>
+                                      {grp.total_cloth_used.toFixed(2)} m
+                                    </td>
+                                    <td
+                                      style={{
+                                        textAlign: 'right',
+                                        fontWeight: '700',
+                                        color: grp.has_given_cloth
+                                          ? (grp.cloth_in_hand >= 0 ? '#16a34a' : '#dc2626')
+                                          : '#94a3b8'
+                                      }}
+                                    >
+                                      {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand) : '-'}
+                                    </td>
+                                    <td></td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr style={{ background: '#f1f5f9', fontWeight: '700', borderTop: '2px solid #cbd5e1' }}>
+                            <td colSpan={4} style={{ textAlign: 'right' }}>School Total ({school.school_name}):</td>
+                            <td style={{ textAlign: 'center' }}>{school.total_pieces_delivered} / {school.total_pieces_ordered}</td>
+                            <td style={{ textAlign: 'right' }}>{school.total_cloth_given.toFixed(2)} m</td>
+                            <td style={{ textAlign: 'right' }}>{school.total_cloth_required.toFixed(2)} m</td>
+                            <td style={{ textAlign: 'right' }}>{(school.total_cloth_used || 0).toFixed(2)} m</td>
+                            <td style={{ textAlign: 'right', color: schoolInHand >= 0 ? '#16a34a' : '#dc2626' }}>
+                              {formatSignedMeters(schoolInHand)}
+                            </td>
+                            <td></td>
+                          </tr>
+                        </tfoot>
+                      </table>
                     </div>
                   </div>
+                );
+              })
+            )}
+          </div>
 
-                  {/* Clean School Items Table (9 columns) */}
-                  <div className="table-responsive">
-                    <table className="report-table">
-                      <thead>
-                        <tr>
-                          <th>Order</th>
-                          <th>Date</th>
-                          <th>Tailor</th>
-                          <th>Product & Size</th>
-                          <th style={{ textAlign: 'center' }}>Qty (Del / Ord)</th>
-                          <th style={{ textAlign: 'right' }}>Cloth Given</th>
-                          <th style={{ textAlign: 'right' }}>Req. Cloth</th>
-                          <th style={{ textAlign: 'right' }}>Balance</th>
-                          <th style={{ textAlign: 'center' }}>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {school.items.map((item, idx) => (
-                          <tr key={idx}>
+          {/* Section 2 (Print Only): Single Compact Table for All Orders across Schools */}
+          <div className="print-only report-print-section">
+            <h2 style={{ margin: '6px 0 4px 0', fontSize: '9.5pt', color: '#0f172a', fontWeight: '700' }}>
+              2. Detailed Allocations (All Orders)
+            </h2>
+            {allProductGroups.length === 0 ? (
+              <div style={{ fontSize: '8pt', color: '#64748b' }}>
+                No order items found matching the selected filter.
+              </div>
+            ) : (
+              <table className="report-table report-print-compact-table">
+                <thead>
+                  <tr>
+                    <th>School</th>
+                    <th>Order</th>
+                    <th>Date</th>
+                    <th>Tailor</th>
+                    <th>Product &amp; Size</th>
+                    <th style={{ textAlign: 'center' }}>Qty (Del/Ord)</th>
+                    <th style={{ textAlign: 'right' }}>Given</th>
+                    <th style={{ textAlign: 'right' }}>Req. (Ord)</th>
+                    <th style={{ textAlign: 'right' }}>Used (Del)</th>
+                    <th style={{ textAlign: 'right' }}>In Hand</th>
+                    <th style={{ textAlign: 'center' }}>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {allProductGroups.map((grp) => {
+                    const isMulti = grp.items.length > 1;
+                    return (
+                      <React.Fragment key={grp.group_key}>
+                        {grp.items.map((item) => (
+                          <tr key={item.line_id}>
+                            <td>{item.school_name}</td>
                             <td>
-                              <a href={`/orders/${item.order_id}`} style={{ color: '#2563eb', fontWeight: '600' }}>
-                                #{item.order_id}
-                              </a>
-                              {item.slip_no && (
-                                <span style={{ color: '#64748b', fontSize: '0.75rem', marginLeft: '4px' }}>
-                                  ({item.slip_no})
-                                </span>
-                              )}
+                              #{item.order_id}
+                              {item.slip_no ? ` (${item.slip_no})` : ''}
                             </td>
-                            <td style={{ fontSize: '0.8rem', color: '#64748b' }}>{item.order_date}</td>
+                            <td>{item.order_date}</td>
                             <td>{item.tailor_name}</td>
                             <td>
                               <strong>{item.product_name}</strong> - {item.size_label}
-                              {item.fabric_width_inches && (
-                                <span style={{ fontSize: '0.72rem', color: '#64748b', marginLeft: '4px' }}>
-                                  ({item.fabric_width_inches}")
-                                </span>
-                              )}
+                              {item.fabric_width_inches ? ` (${item.fabric_width_inches}")` : ''}
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              <strong>{item.delivered_qty}</strong> / {item.quantity}
+                              {item.delivered_qty} / {item.quantity}
                             </td>
-                            <td style={{ textAlign: 'right', fontWeight: '600' }}>
+                            <td style={{ textAlign: 'right' }}>
                               {item.given_cloth !== null ? `${item.given_cloth.toFixed(2)} m` : '-'}
                             </td>
                             <td style={{ textAlign: 'right' }}>
                               {item.total_material_req.toFixed(2)} m
                             </td>
-                            <td
-                              style={{
-                                textAlign: 'right',
-                                fontWeight: '700',
-                                color: item.balance !== null ? (item.balance >= 0 ? '#16a34a' : '#dc2626') : '#94a3b8'
-                              }}
-                            >
-                              {item.balance !== null ? `${item.balance >= 0 ? '+' : ''}${item.balance.toFixed(2)} m` : '-'}
+                            <td style={{ textAlign: 'right' }}>
+                              {(item.cloth_used || 0).toFixed(2)} m
                             </td>
-                            <td style={{ textAlign: 'center' }}>
-                              <span className={`badge ${item.order_status === 'Completed' ? 'badge-success' : item.order_status === 'In Progress' ? 'badge-warning' : 'badge-neutral'}`}>
-                                {item.order_status}
-                              </span>
+                            <td style={{ textAlign: 'right', fontWeight: !isMulti ? '700' : '400' }}>
+                              {!isMulti && grp.has_given_cloth
+                                ? formatSignedMeters(grp.cloth_in_hand)
+                                : '-'}
                             </td>
+                            <td style={{ textAlign: 'center' }}>{item.order_status}</td>
                           </tr>
                         ))}
-                      </tbody>
-                      <tfoot>
-                        <tr style={{ background: '#f8fafc', fontWeight: '700' }}>
-                          <td colSpan={4} style={{ textAlign: 'right' }}>Subtotal:</td>
-                          <td style={{ textAlign: 'center' }}>{school.total_pieces_delivered} / {school.total_pieces_ordered}</td>
-                          <td style={{ textAlign: 'right' }}>{school.total_cloth_given.toFixed(2)} m</td>
-                          <td style={{ textAlign: 'right' }}>{school.total_cloth_required.toFixed(2)} m</td>
-                          <td style={{ textAlign: 'right', color: school.cloth_balance >= 0 ? '#16a34a' : '#dc2626' }}>
-                            {school.cloth_balance >= 0 ? '+' : ''}{school.cloth_balance.toFixed(2)} m
-                          </td>
-                          <td></td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                </div>
-              ))
+                        {isMulti && (
+                          <tr className="product-subtotal-row">
+                            <td colSpan={5} style={{ textAlign: 'right', fontWeight: '700' }}>
+                              Subtotal: {grp.product_name} (#{grp.order_id})
+                            </td>
+                            <td style={{ textAlign: 'center', fontWeight: '700' }}>
+                              {grp.total_pieces_delivered} / {grp.total_pieces_ordered}
+                            </td>
+                            <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                              {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} m` : '-'}
+                            </td>
+                            <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                              {grp.total_cloth_required.toFixed(2)} m
+                            </td>
+                            <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                              {grp.total_cloth_used.toFixed(2)} m
+                            </td>
+                            <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                              {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand) : '-'}
+                            </td>
+                            <td></td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="print-grand-total-row">
+                    <td colSpan={5} style={{ textAlign: 'right', fontWeight: '700' }}>Grand Total:</td>
+                    <td style={{ textAlign: 'center', fontWeight: '700' }}>
+                      {overall.total_pieces_delivered || 0} / {overall.total_pieces_ordered || 0}
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                      {(overall.total_cloth_given || 0).toFixed(2)} m
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                      {(overall.total_cloth_required || 0).toFixed(2)} m
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                      {(overall.total_cloth_used || 0).toFixed(2)} m
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: '700' }}>
+                      {formatSignedMeters(overall.net_cloth_in_hand || 0)}
+                    </td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              </table>
             )}
           </div>
         </div>

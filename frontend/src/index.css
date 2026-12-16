@@ -306,7 +306,9 @@ th {
 }
 
 @media print {
-  .no-print {
+  .no-print,
+  .navbar,
+  .toast-container {
     display: none !important;
   }
 
@@ -1135,7 +1137,106 @@ th {
 }
 
 /* Print Overrides for Reports */
+@page report-landscape {
+  size: landscape;
+  margin: 8mm;
+}
+
 @media print {
+  .screen-only {
+    display: none !important;
+  }
+
+  .reports-page {
+    page: report-landscape;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    font-size: 8pt !important;
+  }
+
+  .reports-page .card,
+  .reports-page .report-summary-card {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 0 6px 0 !important;
+    border-radius: 0 !important;
+  }
+
+  .reports-page .report-print-header {
+    margin-bottom: 6px !important;
+    padding-bottom: 4px !important;
+    border-bottom: 1.5px solid #334155 !important;
+  }
+
+  .reports-page .report-section-header {
+    margin-bottom: 3px !important;
+  }
+
+  .reports-page .report-section-header h2 {
+    font-size: 9.5pt !important;
+  }
+
+  .reports-page .report-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    border: 0.75px solid #64748b !important;
+    box-shadow: none !important;
+    font-size: 7.5pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .reports-page .report-table thead {
+    display: table-header-group !important;
+  }
+
+  .reports-page .report-table tfoot {
+    display: table-row-group !important;
+  }
+
+  .reports-page .report-table tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .reports-page .report-table th,
+  .reports-page .report-table td {
+    padding: 2px 4px !important;
+    border: 0.5px solid #cbd5e1 !important;
+    color: #000 !important;
+  }
+
+  .reports-page .report-table th {
+    background-color: #f1f5f9 !important;
+    font-size: 7.5pt !important;
+    font-weight: 700 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .reports-page .report-table .badge {
+    padding: 0 !important;
+    background: transparent !important;
+    color: #000 !important;
+    font-weight: 600 !important;
+    font-size: 7.5pt !important;
+  }
+
+  .reports-page .product-subtotal-row td {
+    background-color: #f8fafc !important;
+    border-top: 1px solid #94a3b8 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .reports-page .print-grand-total-row td {
+    background-color: #e2e8f0 !important;
+    border-top: 1.5px solid #475569 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
   .report-pdf-content {
     box-shadow: none !important;
     border: none !important;
@@ -1151,18 +1252,5 @@ th {
 
   .kpi-card {
     border: 1px solid #ddd !important;
-  }
-
-  .report-table {
-    border: 1px solid #999 !important;
-  }
-
-  .report-table th {
-    background-color: #f0f0f0 !important;
-    color: #000 !important;
-  }
-
-  .report-table td {
-    border-bottom: 1px solid #ddd !important;
   }
 }

@@ -436,3 +436,91 @@ def test_cloth_tally_report_multi_select_filters(client, db):
     assert "2_schools" in disp
     assert "pending_in_progress" in disp
     assert res_pdf.content.startswith(b"%PDF")
+
+
+def test_cloth_tally_product_group_subtotals_and_cloth_in_hand(client, db):
+    """Verify per-product subtotals and cloth_in_hand (Given - Used) across multi-size orders."""
+    tailor = models.Tailor(name="Subtotal Tailor")
+    school = models.School(name="Subtotal School")
+    shirt = models.Product(name="Subtotal Half Shirt")
+    db.add_all([tailor, school, shirt])
+    db.commit()
+
+    sz30 = models.Size(product_id=shirt.id, label="30", order_index=1)
+    sz40 = models.Size(product_id=shirt.id, label="40", order_index=2)
+    db.add_all([sz30, sz40])
+    db.commit()
+
+    order = models.Order(
+        tailor_id=tailor.id,
+        status="In Progress",
+        created_at=datetime(2026, 7, 13, 10, 0, 0),
+        slip_no="387"
+    )
+    db.add(order)
+    db.commit()
+
+    # Given cloth entered once on first size line (38.0 m total for both sizes)
+    l1 = models.OrderLine(
+        order_id=order.id,
+        product_id=shirt.id,
+        size_id=sz30.id,
+        school_id=school.id,
+        fabric_width_inches=36,
+        material_req_per_unit=1.15,
+        unit="meters",
+        quantity=20,
+        total_material_req=23.0,
+        given_cloth=38.0
+    )
+    l2 = models.OrderLine(
+        order_id=order.id,
+        product_id=shirt.id,
+        size_id=sz40.id,
+        school_id=school.id,
+        fabric_width_inches=36,
+        material_req_per_unit=1.5,
+        unit="meters",
+        quantity=10,
+        total_material_req=15.0,
+        given_cloth=None
+    )
+    db.add_all([l1, l2])
+    db.commit()
+
+    # Deliver all 20 of size 30 (23.0 m used) and 8 of size 40 (12.0 m used -> 2 pending = 3.0 m in hand)
+    db.add_all([
+        models.Delivery(order_line_id=l1.id, quantity_delivered=20, date_delivered=datetime(2026, 7, 14, 10, 0, 0)),
+        models.Delivery(order_line_id=l2.id, quantity_delivered=8, date_delivered=datetime(2026, 7, 14, 11, 0, 0)),
+    ])
+    db.commit()
+
+    res = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&school_id={school.id}")
+    assert res.status_code == 200
+    data = res.json()
+
+    assert data["overall_summary"]["total_cloth_given"] == 38.0
+    assert data["overall_summary"]["total_cloth_required"] == 38.0
+    assert data["overall_summary"]["total_cloth_used"] == 35.0
+    assert data["overall_summary"]["net_cloth_in_hand"] == 3.0
+
+    assert len(data["all_product_groups"]) == 1
+    grp = data["all_product_groups"][0]
+    assert grp["product_name"] == "Subtotal Half Shirt"
+    assert grp["total_pieces_ordered"] == 30
+    assert grp["total_pieces_delivered"] == 28
+    assert grp["total_cloth_given"] == 38.0
+    assert grp["total_cloth_required"] == 38.0
+    assert grp["total_cloth_used"] == 35.0
+    assert grp["cloth_in_hand"] == 3.0
+    assert len(grp["items"]) == 2
+    assert grp["items"][0]["size_label"] == "30"
+    assert grp["items"][0]["cloth_used"] == 23.0
+    assert grp["items"][1]["size_label"] == "40"
+    assert grp["items"][1]["cloth_used"] == 12.0
+
+    # Compact PDF should also build cleanly with multi-size product subtotals
+    res_pdf = client.get(f"/reports/cloth-tally/pdf?tailor_id={tailor.id}&school_id={school.id}")
+    assert res_pdf.status_code == 200
+    assert res_pdf.content.startswith(b"%PDF")
+    assert len(res_pdf.content) > 500

@@ -552,3 +552,8 @@ When submitting changes as an agent or engineer:
 5. **Always preserve foreign keys**: Ensure cascade deletes or relational cleanups are handled on dependent models (`OrderLine` -> `Delivery`, `Product` -> `Size` -> `MaterialRule`).
 6. **All tests must pass**: Run `uv run --project backend --with httpx pytest backend/tests` and confirm 100% pass rate before concluding tasks.
 7. **Keep git commits atomic & well-described**: Follow Conventional Commits format (`feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`).
+8. **Post-Task Summary & Testability Reporting**:
+   - After every task, explicitly report:
+     - **What changed** and **how it can be tested** (commands, endpoints, or UI steps), if any testable changes were made.
+     - **"Nothing changed"** if no files or state were modified.
+     - **"Not testable"** (with a brief reason) if changes were made that cannot be meaningfully tested (e.g., documentation-only edits).

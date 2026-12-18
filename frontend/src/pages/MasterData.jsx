@@ -27,7 +27,7 @@ export default function MasterData() {
         setSelectedProduct(sortedData[0]);
       } else if (selectedProduct) {
         const updated = sortedData.find(p => p.id === selectedProduct.id);
-        if (updated) setSelectedProduct(updated);
+        setSelectedProduct(updated || sortedData[0] || null);
       }
     } catch (e) {
       console.error(e);
@@ -54,7 +54,7 @@ export default function MasterData() {
       setSelectedProduct(newProduct);
       showToast("Product created successfully", "success");
     } catch (e) {
-      showToast("Failed to create product", "error");
+      showToast("Could not create product: " + e.message, "error");
     }
   }
 

@@ -414,3 +414,52 @@ def test_delivery_rejects_zero_and_negative_quantity(client):
     assert neg_resp.status_code == 422
 
 
+def test_order_validation_mismatched_size_invalid_status_and_tailor(client):
+    """Order creation/update rejects mismatched product/size, invalid status, and unknown tailor."""
+    tailors = client.get("/master-data/tailors").json()
+    products = client.get("/master-data/products").json()
+    assert len(products) >= 2
+    p1, p2 = products[0], products[1]
+
+    # Size from p2 paired with p1 should return 400 with clear message
+    bad_pair = client.post(
+        "/orders/",
+        json={
+            "tailor_id": tailors[0]["id"],
+            "order_lines": [
+                {"product_id": p1["id"], "size_id": p2["sizes"][0]["id"], "quantity": 2}
+            ],
+        },
+    )
+    assert bad_pair.status_code == 400
+    assert "does not belong" in bad_pair.json()["detail"].lower()
+
+    # Create valid order to test PUT /orders/{id} validation
+    order = client.post(
+        "/orders/",
+        json={
+            "tailor_id": tailors[0]["id"],
+            "order_lines": [
+                {"product_id": p1["id"], "size_id": p1["sizes"][0]["id"], "quantity": 2}
+            ],
+        },
+    ).json()
+
+    # Invalid status -> 422
+    bad_status = client.put(
+        f"/orders/{order['id']}",
+        json={"status": "Cancelled"},
+        headers={"X-Admin-Password": "admin"},
+    )
+    assert bad_status.status_code == 422
+
+    # Non-existent tailor_id -> 400 (not 500)
+    bad_tailor = client.put(
+        f"/orders/{order['id']}",
+        json={"tailor_id": 999999},
+        headers={"X-Admin-Password": "admin"},
+    )
+    assert bad_tailor.status_code == 400
+    assert "tailor" in bad_tailor.json()["detail"].lower()
+
+

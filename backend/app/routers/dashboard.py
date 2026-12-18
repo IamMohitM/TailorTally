@@ -14,15 +14,25 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
     # 1. Active Orders (Pending + In Progress)
     active_orders = db.query(models.Order).filter(models.Order.status.in_(["Pending", "In Progress"])).count()
 
-    # 2. Material Issued (Total total_material_req)
-    material_issued = db.query(func.sum(models.OrderLine.total_material_req)).scalar() or 0.0
+    # 2. Material Issued (Fabric meters only — exclude grams/pairs so units are never mixed)
+    fabric_filter = (func.lower(models.OrderLine.unit) == "meters") | (models.OrderLine.unit.is_(None))
+    material_issued = (
+        db.query(func.sum(models.OrderLine.total_material_req))
+        .filter(fabric_filter)
+        .scalar()
+        or 0.0
+    )
 
-    # 3. Material Work Done (Sum of delivered_qty * material_req_per_unit)
-    material_work_done = db.query(
-        func.sum(models.Delivery.quantity_delivered * models.OrderLine.material_req_per_unit)
-    ).join(models.OrderLine).scalar() or 0.0
+    # 3. Material Work Done (Sum of delivered_qty * material_req_per_unit for fabric meters only)
+    material_work_done = (
+        db.query(func.sum(models.Delivery.quantity_delivered * models.OrderLine.material_req_per_unit))
+        .join(models.OrderLine)
+        .filter(fabric_filter)
+        .scalar()
+        or 0.0
+    )
 
-    material_work_pending = material_issued - material_work_done
+    material_work_pending = max(0.0, material_issued - material_work_done)
 
     # 4. Top Products (By total quantity)
     # Group by product name, sum quantity

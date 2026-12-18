@@ -123,3 +123,36 @@ def test_csv_upload_skips_blank_and_nan_rows_and_accepts_uppercase_ext(client):
     assert "nan" not in [n.lower() for n in names]
     assert "Missing Length" not in names
     assert "Negative Length" not in names
+
+
+def test_duplicate_product_tailor_and_delete_in_use_size_return_400(client):
+    """Duplicate product/tailor names and deleting an in-use size return HTTP 400 (not 500)."""
+    products = client.get("/master-data/products").json()
+    tailors = client.get("/master-data/tailors").json()
+    existing_product = products[0]
+    existing_tailor = tailors[0]
+
+    dup_prod = client.post("/master-data/products", json={"name": existing_product["name"], "category": "General"})
+    assert dup_prod.status_code == 400
+    assert "already exists" in dup_prod.json()["detail"].lower()
+
+    dup_tailor = client.post("/master-data/tailors", json={"name": existing_tailor["name"]})
+    assert dup_tailor.status_code == 400
+    assert "already exists" in dup_tailor.json()["detail"].lower()
+
+    # Use a size in an order, then attempt to delete that size
+    used_size = existing_product["sizes"][0]
+    order_resp = client.post(
+        "/orders/",
+        json={
+            "tailor_id": existing_tailor["id"],
+            "order_lines": [
+                {"product_id": existing_product["id"], "size_id": used_size["id"], "quantity": 2}
+            ],
+        },
+    )
+    assert order_resp.status_code == 200
+
+    del_size = client.delete(f"/master-data/sizes/{used_size['id']}")
+    assert del_size.status_code == 400
+    assert "existing orders" in del_size.json()["detail"].lower()

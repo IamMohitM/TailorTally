@@ -45,7 +45,7 @@ export default function OrderDetails() {
       try {
           const [products, schools] = await Promise.all([
              fetchAPI('/master-data/products').catch(() => []), 
-             fetchAPI('/schools').catch(() => [])
+             fetchAPI('/schools/').catch(() => [])
           ]);
           setMasterData({ products, schools });
       } catch (e) {
@@ -186,6 +186,7 @@ export default function OrderDetails() {
               groupStatsMap.set(key, {
                   totalGiven: 0,
                   totalEst: 0,
+                  totalUsed: 0,
                   hasGiven: false
               });
           }
@@ -199,6 +200,7 @@ export default function OrderDetails() {
            // Use total_material_req if available, else calc
           const est = line.total_material_req || (line.quantity * line.material_req_per_unit);
           stats.totalEst += est;
+          stats.totalUsed += (line.delivered_qty || 0) * (line.material_req_per_unit || 0);
           
           // Add line to result with default props
           result.push({
@@ -249,6 +251,11 @@ export default function OrderDetails() {
                 </button>
               )}
             </div>
+            {order.notes && (
+              <div style={{ color: '#475569', fontSize: '0.9rem', marginTop: '0.35rem' }}>
+                <strong>Notes:</strong> {order.notes}
+              </div>
+            )}
         </div>
         <div className="flex gap-2">
             <button 
@@ -370,7 +377,7 @@ export default function OrderDetails() {
                     <th>School</th>
                     <th>Size</th>
                     <th>Material / Unit</th>
-                    <th>In Hand</th>
+                    <th>Cloth (Given / In Hand)</th>
                     <th>Ordered</th>
                     <th>Delivered</th>
                     <th>Pending</th>
@@ -582,24 +589,29 @@ function OrderLineRow({ line, onUpdate, masterData }) {
                 {/* Material / Unit - Always per line */}
                 <td>{line.material_req_per_unit} {line.unit}</td>
 
-                {/* In Hand - MERGED AGGREGATE */}
+                {/* Cloth (Given / Est / In Hand) - MERGED AGGREGATE */}
                 {(!isHidden || isGroupStart) && isGroupStart && (
                     <td rowSpan={line.rowSpan} style={{ verticalAlign: 'top', background: '#fff', borderLeft: '1px solid #eee' }}>
                          {(() => {
                              const stats = line.groupStats;
                              if (!stats) return '-';
 
-                             const { totalGiven, totalEst } = stats;
-                             
-                             // Always show stats for groups, assuming 0 given if not set
-                             const diff = totalGiven - totalEst;
+                             const { totalGiven, totalEst, totalUsed, hasGiven } = stats;
+                             const inHand = totalGiven - totalUsed;
+                             const unitLbl = (line.unit || 'meters').toLowerCase() === 'meters' ? 'm' : line.unit;
                              return (
-                                <div style={{ fontSize: '0.9rem' }}>
-                                    <div style={{ fontWeight: '600', color: '#333' }}>{totalGiven.toFixed(2)} {line.unit}</div>
-                                    <div style={{ fontSize: '0.75rem', color: '#888' }}>Est: {totalEst.toFixed(2)}</div>
-                                    <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: diff >= 0 ? '#2e7d32' : '#c62828' }}>
-                                         {diff >= 0 ? '+' : ''}{diff.toFixed(2)}
+                                <div style={{ fontSize: '0.88rem' }}>
+                                    <div style={{ fontWeight: '600', color: '#333' }}>
+                                        Given: {hasGiven ? `${totalGiven.toFixed(2)} ${unitLbl}` : '-'}
                                     </div>
+                                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                                        Est: {totalEst.toFixed(2)} {unitLbl}
+                                    </div>
+                                    {hasGiven && (
+                                      <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: inHand >= 0 ? '#2e7d32' : '#c62828' }}>
+                                          In Hand: {inHand >= 0 ? '+' : ''}{inHand.toFixed(2)} {unitLbl}
+                                      </div>
+                                    )}
                                 </div>
                              );
                          })()}

@@ -143,7 +143,7 @@ class OrderUpdate(BaseModel):
     created_at: Optional[datetime] = None
     notes: Optional[str] = None
     slip_no: Optional[str] = None
-    status: Optional[str] = None
+    status: Optional[Literal["Pending", "In Progress", "Completed"]] = None
 
 class Order(BaseModel):
     id: int

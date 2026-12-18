@@ -16,6 +16,7 @@ export default function CreateOrder() {
   const [orderDate, setOrderDate] = useState(new Date().toISOString().split('T')[0]);
   const [slipNo, setSlipNo] = useState("");
   const [notes, setNotes] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [productEntries, setProductEntries] = useState([]);
 
@@ -138,6 +139,7 @@ export default function CreateOrder() {
 
 
   const handleSubmit = async () => {
+      if (isSubmitting) return;
       if (!selectedTailor) {
           showToast("Please select a tailor before creating the order.", "error");
           return;
@@ -206,6 +208,7 @@ export default function CreateOrder() {
       };
 
       try {
+          setIsSubmitting(true);
           await fetchAPI('/orders/', {
               method: 'POST',
               body: JSON.stringify(payload)
@@ -214,6 +217,8 @@ export default function CreateOrder() {
           navigate('/');
       } catch (e) {
           showToast("Could not create order: " + e.message, "error");
+      } finally {
+          setIsSubmitting(false);
       }
   };
 
@@ -339,8 +344,10 @@ export default function CreateOrder() {
       </div>
 
       <div className="flex gap-4">
-          <button className="btn success" onClick={handleSubmit}>Create Order</button>
-          <button className="btn danger" onClick={() => navigate('/')}>Cancel</button>
+          <button className="btn success" onClick={handleSubmit} disabled={isSubmitting}>
+              {isSubmitting ? 'Creating Order...' : 'Create Order'}
+          </button>
+          <button className="btn danger" onClick={() => navigate('/')} disabled={isSubmitting}>Cancel</button>
       </div>
     </div>
   );
@@ -477,8 +484,13 @@ function ProductEntryItem({ entry, index, products, schools, onCreateSchool, onU
         }
     }, [availableWidths, entry.groupWidth]); // Removed handleGroupWidthChange from deps as it's stable enough or we ignore it to prevent loops
 
-    // Calculate total meters for this entry
+    // Calculate total material and primary unit for this entry
     const totalMeters = Object.values(entry.selections).reduce((acc, curr) => acc + (curr.totalMaterial || 0), 0);
+    const entryUnitRaw =
+        Object.values(entry.selections).find((s) => s.unit)?.unit ||
+        sizes[0]?.material_rules?.[0]?.unit ||
+        'meters';
+    const entryUnitLabel = entryUnitRaw.toLowerCase() === 'meters' ? 'm' : ` ${entryUnitRaw}`;
 
     const focusField = (id) => {
         setTimeout(() => {
@@ -618,7 +630,7 @@ function ProductEntryItem({ entry, index, products, schools, onCreateSchool, onU
                                 placeholder="0"
                             />
                         </div>
-                        <div>Total: {totalMeters.toFixed(2)}m</div>
+                        <div>Total: {totalMeters.toFixed(2)}{entryUnitLabel}</div>
                     </div>
                 </div>
             )}

@@ -77,6 +77,29 @@ def create_order(order: schemas.OrderCreate, db: Session = Depends(get_db)):
 
         # Process Lines
         for line in order.order_lines:
+            # Verify Product, Size (belongs to product), and optional School exist
+            size_obj = db.query(models.Size).filter(models.Size.id == line.size_id).first()
+            if not size_obj:
+                db.rollback()
+                raise HTTPException(
+                    status_code=400,
+                    detail="One of the selected sizes was not found. Please refresh and try again."
+                )
+            if size_obj.product_id != line.product_id:
+                db.rollback()
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Size '{size_obj.label}' does not belong to the selected product. Please re-select the size."
+                )
+            if line.school_id is not None:
+                school_obj = db.query(models.School).filter(models.School.id == line.school_id).first()
+                if not school_obj:
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Selected school was not found. Please refresh and try again."
+                    )
+
             # Find Material Rule
             if line.rule_id:
                 rule = db.query(models.MaterialRule).filter(models.MaterialRule.id == line.rule_id).first()
@@ -145,17 +168,21 @@ def list_orders(
 ):
     query = db.query(models.Order)
     
-    # 1. Search (Order ID or Tailor Name)
-    if search:
-        # Check if search is numeric (for Order ID)
-        if search.isdigit():
-             query = query.filter(models.Order.id == int(search))
+    # 1. Search (Order ID, Slip No., or Tailor Name)
+    if search and search.strip():
+        term = search.strip()
+        query = query.outerjoin(models.Tailor)
+        if term.isdigit():
+            query = query.filter(
+                (models.Order.id == int(term)) |
+                (models.Order.slip_no.ilike(f"%{term}%")) |
+                (models.Tailor.name.ilike(f"%{term}%"))
+            )
         else:
-             # Search by tailor name or slip number
-             query = query.join(models.Tailor).filter(
-                 (models.Tailor.name.ilike(f"%{search}%")) |
-                 (models.Order.slip_no.ilike(f"%{search}%"))
-             )
+            query = query.filter(
+                (models.Tailor.name.ilike(f"%{term}%")) |
+                (models.Order.slip_no.ilike(f"%{term}%"))
+            )
 
     # 3. Filter by School (Check if any line has this school)
     if school_id:
@@ -229,6 +256,12 @@ def update_order(
     updates = update_data.model_dump(exclude_unset=True)
     
     if "tailor_id" in updates:
+        tailor = db.query(models.Tailor).filter(models.Tailor.id == updates["tailor_id"]).first()
+        if not tailor:
+            raise HTTPException(
+                status_code=400,
+                detail="Selected tailor was not found. Please select a valid tailor."
+            )
         db_order.tailor_id = updates["tailor_id"]
     if "notes" in updates:
         db_order.notes = updates["notes"]
@@ -273,6 +306,13 @@ def update_order_line(
     updates = update_data.model_dump(exclude_unset=True)
     
     if "school_id" in updates:
+        if updates["school_id"] is not None:
+            school_obj = db.query(models.School).filter(models.School.id == updates["school_id"]).first()
+            if not school_obj:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Selected school was not found. Please refresh and try again."
+                )
         db_line.school_id = updates["school_id"]
         
     if "group_id" in updates:
@@ -284,8 +324,22 @@ def update_order_line(
     recalc_needed = False
     
     # Check if we need to find a new rule
+    new_product_id = updates.get("product_id", db_line.product_id)
     new_size_id = updates.get("size_id", db_line.size_id)
     new_fabric_width = updates.get("fabric_width_inches", db_line.fabric_width_inches)
+
+    if "product_id" in updates or "size_id" in updates:
+        size_obj = db.query(models.Size).filter(models.Size.id == new_size_id).first()
+        if not size_obj:
+            raise HTTPException(
+                status_code=400,
+                detail="Selected size was not found. Please refresh and try again."
+            )
+        if size_obj.product_id != new_product_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Size '{size_obj.label}' does not belong to the selected product. Please re-select the size."
+            )
     
     # Note: rule_id isn't stored on db_line, but used to find the rule initially. 
     if ("size_id" in updates or 

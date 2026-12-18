@@ -190,9 +190,14 @@ export default function Reports() {
   const allProductGroups = reportData?.all_product_groups || [];
   const activeFilters = reportData?.filters || {};
 
-  const formatSignedMeters = (val) => {
+  const formatUnit = (unit) => {
+    const u = (unit || 'meters').trim().toLowerCase();
+    return u === 'meters' ? 'm' : u;
+  };
+
+  const formatSignedMeters = (val, unit = 'meters') => {
     const num = Number(val || 0);
-    return `${num >= 0 ? '+' : ''}${num.toFixed(2)} m`;
+    return `${num >= 0 ? '+' : ''}${num.toFixed(2)} ${formatUnit(unit)}`;
   };
 
   return (
@@ -600,13 +605,13 @@ export default function Reports() {
                                       <strong>{item.delivered_qty}</strong> / {item.quantity}
                                     </td>
                                     <td style={{ textAlign: 'right', fontWeight: '600' }}>
-                                      {item.given_cloth !== null ? `${item.given_cloth.toFixed(2)} m` : '-'}
+                                      {item.given_cloth !== null ? `${item.given_cloth.toFixed(2)} ${formatUnit(item.unit)}` : '-'}
                                     </td>
                                     <td style={{ textAlign: 'right' }}>
-                                      {item.total_material_req.toFixed(2)} m
+                                      {item.total_material_req.toFixed(2)} {formatUnit(item.unit)}
                                     </td>
                                     <td style={{ textAlign: 'right' }}>
-                                      {(item.cloth_used || 0).toFixed(2)} m
+                                      {(item.cloth_used || 0).toFixed(2)} {formatUnit(item.unit)}
                                     </td>
                                     <td style={{ textAlign: 'right', color: '#94a3b8' }}>
                                       -
@@ -632,13 +637,13 @@ export default function Reports() {
                                     {grp.total_pieces_delivered} / {grp.total_pieces_ordered}
                                   </td>
                                   <td style={{ textAlign: 'right' }}>
-                                    {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} m` : '-'}
+                                    {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} ${formatUnit(grp.unit)}` : '-'}
                                   </td>
                                   <td style={{ textAlign: 'right' }}>
-                                    {grp.total_cloth_required.toFixed(2)} m
+                                    {grp.total_cloth_required.toFixed(2)} {formatUnit(grp.unit)}
                                   </td>
                                   <td style={{ textAlign: 'right' }}>
-                                    {grp.total_cloth_used.toFixed(2)} m
+                                    {grp.total_cloth_used.toFixed(2)} {formatUnit(grp.unit)}
                                   </td>
                                   <td
                                     style={{
@@ -649,7 +654,7 @@ export default function Reports() {
                                         : '#94a3b8'
                                     }}
                                   >
-                                    {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand) : '-'}
+                                    {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand, grp.unit) : '-'}
                                   </td>
                                   <td></td>
                                 </tr>
@@ -723,13 +728,13 @@ export default function Reports() {
                               {item.delivered_qty} / {item.quantity}
                             </td>
                             <td style={{ textAlign: 'right' }}>
-                              {item.given_cloth !== null ? `${item.given_cloth.toFixed(2)} m` : '-'}
+                              {item.given_cloth !== null ? `${item.given_cloth.toFixed(2)} ${formatUnit(item.unit)}` : '-'}
                             </td>
                             <td style={{ textAlign: 'right' }}>
-                              {item.total_material_req.toFixed(2)} m
+                              {item.total_material_req.toFixed(2)} {formatUnit(item.unit)}
                             </td>
                             <td style={{ textAlign: 'right' }}>
-                              {(item.cloth_used || 0).toFixed(2)} m
+                              {(item.cloth_used || 0).toFixed(2)} {formatUnit(item.unit)}
                             </td>
                             <td style={{ textAlign: 'right' }}>
                               -
@@ -745,16 +750,16 @@ export default function Reports() {
                             {grp.total_pieces_delivered} / {grp.total_pieces_ordered}
                           </td>
                           <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                            {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} m` : '-'}
+                            {grp.has_given_cloth ? `${grp.total_cloth_given.toFixed(2)} ${formatUnit(grp.unit)}` : '-'}
                           </td>
                           <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                            {grp.total_cloth_required.toFixed(2)} m
+                            {grp.total_cloth_required.toFixed(2)} {formatUnit(grp.unit)}
                           </td>
                           <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                            {grp.total_cloth_used.toFixed(2)} m
+                            {grp.total_cloth_used.toFixed(2)} {formatUnit(grp.unit)}
                           </td>
                           <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                            {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand) : '-'}
+                            {grp.has_given_cloth ? formatSignedMeters(grp.cloth_in_hand, grp.unit) : '-'}
                           </td>
                           <td></td>
                         </tr>

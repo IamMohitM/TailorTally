@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { fetchAPI } from '../api';
+import { formatDate } from '../utils';
 import { useNotification } from '../components/Notification';
 
 export default function OrderList() {
@@ -111,7 +112,7 @@ export default function OrderList() {
              </svg>
             <input 
               type="text" 
-              placeholder="Search by Order # or Tailor..." 
+              placeholder="Search by Order #, Slip No., or Tailor..." 
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="styled-input"
@@ -206,7 +207,7 @@ export default function OrderList() {
                 className="order-row" // Will add this class to CSS
                 style={{ cursor: 'pointer', borderBottom: '1px solid #eee' }} // Inline fallback or move to CSS
               >
-                <td>{new Date(order.created_at).toLocaleDateString()}</td>
+                <td>{formatDate(order.created_at)}</td>
                  <td>#{order.id}</td>
                  <td>{order.slip_no || '-'}</td>
                  <td>{order.tailor_name}</td>
@@ -214,8 +215,8 @@ export default function OrderList() {
                   <div className="progress-wrapper">
                     <div className="progress-container">
                       <div 
-                        className={`progress-bar ${progress === 100 ? 'complete' : 'partial'}`} 
-                        style={{width: `${progress}%`}}
+                        className={`progress-bar ${progress >= 100 ? 'complete' : 'partial'}`} 
+                        style={{width: `${Math.min(100, progress)}%`}}
                       ></div>
                     </div>
                     <span className="progress-text">{progress}%</span>
@@ -273,7 +274,7 @@ export default function OrderList() {
             })}
             {orders.length === 0 && (
               <tr>
-                <td colSpan="6" style={{textAlign: 'center', padding: '2rem'}}>
+                <td colSpan="7" style={{textAlign: 'center', padding: '2rem'}}>
                   No orders found
                 </td>
               </tr>

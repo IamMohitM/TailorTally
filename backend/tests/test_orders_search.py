@@ -73,3 +73,15 @@ def test_list_orders_combined(client, search_data):
     t1 = datetime.fromisoformat(data[0]['created_at'])
     t2 = datetime.fromisoformat(data[1]['created_at'])
     assert t1 < t2
+
+
+def test_list_orders_search_numeric_slip_no(client, db, search_data):
+    """Numeric search term should match both Order ID and numeric slip_no."""
+    o1 = db.query(models.Order).filter(models.Order.tailor_id == search_data["tailor1"].id).first()
+    o1.slip_no = "7788"
+    db.commit()
+
+    response = client.get("/orders/?search=7788")
+    assert response.status_code == 200
+    data = response.json()
+    assert any(o["id"] == o1.id for o in data)

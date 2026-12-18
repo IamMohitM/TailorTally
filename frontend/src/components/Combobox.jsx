@@ -92,7 +92,11 @@ export default function Combobox({
                 placeholder={placeholder}
                 value={searchTerm}
                 onChange={(e) => {
-                    setSearchTerm(e.target.value);
+                    const nextVal = e.target.value;
+                    setSearchTerm(nextVal);
+                    if (nextVal === "" && value) {
+                        onChange("");
+                    }
                     setIsOpen(true);
                     setHighlightedIndex(-1); // Reset highlight on search change
                 }}

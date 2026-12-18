@@ -660,3 +660,62 @@ def test_cloth_tally_product_filter_and_line_group_statuses(client, db):
     assert res_prod_pdf.status_code == 200
     assert res_prod_pdf.content.startswith(b"%PDF")
     assert "box_model_skirt_test" in res_prod_pdf.headers.get("content-disposition", "")
+
+
+def test_dashboard_and_reports_do_not_mix_grams_with_meters(client, db):
+    """Non-meter items (e.g. Sports items in grams) must not inflate fabric meter totals."""
+    tailor = db.query(models.Tailor).first()
+    school = db.query(models.School).first()
+
+    # Find a fabric (meters) product and a sports (grams) product
+    fabric_rule = db.query(models.MaterialRule).filter(models.MaterialRule.unit == "meters").first()
+    grams_rule = db.query(models.MaterialRule).filter(models.MaterialRule.unit == "grams").first()
+    assert fabric_rule is not None and grams_rule is not None
+
+    fabric_size = db.query(models.Size).filter(models.Size.id == fabric_rule.size_id).first()
+    grams_size = db.query(models.Size).filter(models.Size.id == grams_rule.size_id).first()
+
+    # Create an order with 2 fabric pieces (meters) and 2 sports pieces (grams)
+    res = client.post(
+        "/orders/",
+        json={
+            "tailor_id": tailor.id,
+            "order_lines": [
+                {
+                    "product_id": fabric_size.product_id,
+                    "size_id": fabric_size.id,
+                    "school_id": school.id,
+                    "rule_id": fabric_rule.id,
+                    "quantity": 2,
+                    "given_cloth": 5.0,
+                },
+                {
+                    "product_id": grams_size.product_id,
+                    "size_id": grams_size.id,
+                    "school_id": school.id,
+                    "rule_id": grams_rule.id,
+                    "quantity": 2,
+                    "given_cloth": 500.0,
+                },
+            ],
+        },
+    )
+    assert res.status_code == 200, res.text
+
+    expected_fabric_req = round(fabric_rule.length_required * 2, 2)
+
+    # Dashboard meter totals should only count the fabric line, not 400+ grams
+    dash = client.get("/dashboard/stats").json()
+    assert dash["material_issued"] == expected_fabric_req
+
+    # Cloth tally summary should count all 4 pieces, but only 5.0m given & fabric_req meters
+    report = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}").json()
+    overall = report["overall_summary"]
+    assert overall["total_pieces_ordered"] == 4
+    assert overall["total_cloth_given"] == 5.0
+    assert overall["total_cloth_required"] == expected_fabric_req
+
+    # PDF generation should succeed cleanly with mixed-unit product groups
+    pdf_res = client.get(f"/reports/cloth-tally/pdf?tailor_id={tailor.id}")
+    assert pdf_res.status_code == 200
+    assert pdf_res.content.startswith(b"%PDF-")

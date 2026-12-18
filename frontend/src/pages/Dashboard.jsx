@@ -1,27 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { fetchAPI } from '../api';
 
 const COLORS = ['#8884d8', '#82ca9d', '#ffc658', '#0088fe', '#00C49F', '#FFBB28', '#FF8042'];
 
 export default function Dashboard() {
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    fetch('http://localhost:8000/dashboard/stats')
-      .then(res => res.json())
+    fetchAPI('/dashboard/stats')
       .then(data => {
         setStats(data);
         setLoading(false);
       })
       .catch(err => {
         console.error('Failed to fetch stats:', err);
+        setError(err.message || 'Could not load dashboard data.');
         setLoading(false);
       });
   }, []);
 
   if (loading) return <div style={{ padding: '2rem', textAlign: 'center' }}>Loading dashboard insights...</div>;
-  if (!stats) return <div style={{ padding: '2rem', textAlign: 'center' }}>Error loading data.</div>;
+  if (error || !stats) return <div style={{ padding: '2rem', textAlign: 'center', color: '#dc2626' }}>Could not load dashboard: {error || 'Unexpected error'}</div>;
 
   return (
     <div style={{ padding: '2rem', maxWidth: '1200px', margin: '0 auto' }}>
@@ -50,7 +52,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(500px, 1fr))', gap: '2rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: '2rem' }}>
         
         {/* Top Products Chart */}
         <div className="card" style={{ padding: '1.5rem', boxShadow: '0 4px 12px rgba(0,0,0,0.08)', borderRadius: '12px', background: '#fff' }}>

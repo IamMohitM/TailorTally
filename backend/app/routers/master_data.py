@@ -31,7 +31,14 @@ def read_products(skip: int = 0, limit: int = 1000, db: Session = Depends(get_db
 def create_product(product: schemas.ProductCreate, db: Session = Depends(get_db)):
     db_product = models.Product(**product.dict())
     db.add(db_product)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"A product named '{product.name}' already exists. Please choose a different name."
+        )
     db.refresh(db_product)
     return db_product
 
@@ -44,7 +51,14 @@ def update_product(product_id: int, product: schemas.ProductCreate, db: Session 
     for key, value in product.dict().items():
         setattr(db_product, key, value)
     
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"A product named '{product.name}' already exists. Please choose a different name."
+        )
     db.refresh(db_product)
     return db_product
 
@@ -105,8 +119,19 @@ def delete_size(size_id: int, db: Session = Depends(get_db)):
     try:
         db.delete(db_size)
         db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete this size because it is already used in existing orders."
+        )
     except Exception as e:
         db.rollback()
+        if "integrity" in str(e).lower() or "constraint" in str(e).lower():
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot delete this size because it is already used in existing orders."
+            )
         raise HTTPException(status_code=500, detail=str(e))
     
     return {"message": "Size deleted successfully"}
@@ -133,7 +158,14 @@ def read_tailors(db: Session = Depends(get_db)):
 def create_tailor(tailor: schemas.TailorCreate, db: Session = Depends(get_db)):
     db_tailor = models.Tailor(**tailor.dict())
     db.add(db_tailor)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"A tailor named '{tailor.name}' already exists. Please choose a different name."
+        )
     db.refresh(db_tailor)
     return db_tailor
 

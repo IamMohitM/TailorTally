@@ -1,6 +1,6 @@
 import pytest
 import os
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 
@@ -18,6 +18,17 @@ TEST_DATABASE_URL = f"sqlite:///{TEST_DATABASE_PATH}"
 engine = create_engine(
     TEST_DATABASE_URL, connect_args={"check_same_thread": False}
 )
+
+# Enable proper SAVEPOINT support on pysqlite so db.rollback() inside routes
+# never tears down or leaks the outer per-test transaction.
+@event.listens_for(engine, "connect")
+def _do_connect(dbapi_connection, connection_record):
+    dbapi_connection.isolation_level = None
+
+@event.listens_for(engine, "begin")
+def _do_begin(conn):
+    conn.exec_driver_sql("BEGIN")
+
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def cleanup_test_db():
@@ -58,8 +69,9 @@ def db():
     connection = engine.connect()
     # Begin a non-ORM transaction
     transaction = connection.begin()
-    # Bind a session to the connection
-    session = TestingSessionLocal(bind=connection)
+    # Bind a session to the connection using savepoints so db.rollback() inside routes
+    # never tears down the outer test transaction.
+    session = TestingSessionLocal(bind=connection, join_transaction_mode="create_savepoint")
     
     yield session
     

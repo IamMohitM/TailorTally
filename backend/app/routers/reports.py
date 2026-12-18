@@ -322,33 +322,38 @@ def calculate_cloth_tally_data(
             line_pend = pend_qty * mat_rate
             line_given = float(line.given_cloth) if line.given_cloth is not None else 0.0
 
+            line_unit = (line.unit or "meters").strip().lower()
+            is_fabric_meters = line_unit == "meters"
             s_id = line.school_id
             s_name = line.school.name if line.school else "General / Unassigned"
 
             order_pieces_ordered += qty
             order_pieces_delivered += del_qty
             order_pieces_pending += pend_qty
-            order_cloth_given += line_given
-            order_cloth_required += line_tot_req
-            order_cloth_used += line_used
+            if is_fabric_meters:
+                order_cloth_given += line_given
+                order_cloth_required += line_tot_req
+                order_cloth_used += line_used
             order_schools.add(s_name)
 
             tailor_entry["schools_involved"].add(s_name)
             tailor_entry["total_pieces_ordered"] += qty
             tailor_entry["total_pieces_delivered"] += del_qty
             tailor_entry["total_pieces_pending"] += pend_qty
-            tailor_entry["total_cloth_given"] += line_given
-            tailor_entry["total_cloth_required"] += line_tot_req
-            tailor_entry["total_cloth_used"] += line_used
-            tailor_entry["total_cloth_pending"] += line_pend
+            if is_fabric_meters:
+                tailor_entry["total_cloth_given"] += line_given
+                tailor_entry["total_cloth_required"] += line_tot_req
+                tailor_entry["total_cloth_used"] += line_used
+                tailor_entry["total_cloth_pending"] += line_pend
 
             total_pieces_ordered += qty
             total_pieces_delivered += del_qty
             total_pieces_pending += pend_qty
-            total_cloth_given += line_given
-            total_cloth_required += line_tot_req
-            total_cloth_used += line_used
-            total_cloth_pending += line_pend
+            if is_fabric_meters:
+                total_cloth_given += line_given
+                total_cloth_required += line_tot_req
+                total_cloth_used += line_used
+                total_cloth_pending += line_pend
 
             if s_id not in school_map:
                 school_map[s_id] = {
@@ -372,10 +377,11 @@ def calculate_cloth_tally_data(
             s_entry["total_pieces_ordered"] += qty
             s_entry["total_pieces_delivered"] += del_qty
             s_entry["total_pieces_pending"] += pend_qty
-            s_entry["total_cloth_given"] += line_given
-            s_entry["total_cloth_required"] += line_tot_req
-            s_entry["total_cloth_used"] += line_used
-            s_entry["total_cloth_pending"] += line_pend
+            if is_fabric_meters:
+                s_entry["total_cloth_given"] += line_given
+                s_entry["total_cloth_required"] += line_tot_req
+                s_entry["total_cloth_used"] += line_used
+                s_entry["total_cloth_pending"] += line_pend
 
             balance = round(line_given - line_tot_req, 2) if line.given_cloth is not None else None
             cloth_in_hand = round(line_given - line_used, 2) if line.given_cloth is not None else None
@@ -606,8 +612,13 @@ def get_cloth_tally_pdf(
         fontName='Helvetica-Bold'
     )
 
-    def fmt_signed_m(val: float) -> str:
-        return f"+{val:.2f} m" if val >= 0 else f"{val:.2f} m"
+    def fmt_unit(unit: Optional[str]) -> str:
+        u = (unit or "meters").strip().lower()
+        return "m" if u == "meters" else u
+
+    def fmt_signed_m(val: float, unit: str = "meters") -> str:
+        suffix = fmt_unit(unit)
+        return f"+{val:.2f} {suffix}" if val >= 0 else f"{val:.2f} {suffix}"
 
     story = []
 
@@ -685,16 +696,19 @@ def get_cloth_tally_pdf(
         subtotal_row_indices: List[int] = []
 
         for grp in product_groups:
+            grp_unit = grp.get("unit") or "meters"
+            grp_u_lbl = fmt_unit(grp_unit)
             for it in grp["items"]:
+                it_u_lbl = fmt_unit(it.get("unit"))
                 order_lbl = f"#{it['order_id']}"
                 if it['slip_no']:
                     order_lbl += f" ({it['slip_no']})"
                 w_str = f" ({it['fabric_width_inches']}\")" if it['fabric_width_inches'] else ""
                 prod_size = f"{it['product_name']} - {it['size_label']}{w_str}"
                 qty_str = f"{it['delivered_qty']} / {it['quantity']}"
-                given_str = f"{it['given_cloth']:.2f} m" if it['given_cloth'] is not None else "-"
-                req_str = f"{it['total_material_req']:.2f} m"
-                used_str = f"{it['cloth_used']:.2f} m"
+                given_str = f"{it['given_cloth']:.2f} {it_u_lbl}" if it['given_cloth'] is not None else "-"
+                req_str = f"{it['total_material_req']:.2f} {it_u_lbl}"
+                used_str = f"{it['cloth_used']:.2f} {it_u_lbl}"
                 in_hand_str = "-"
 
                 s_rows.append([
@@ -721,10 +735,10 @@ def get_cloth_tally_pdf(
                 '',
                 Paragraph(xml_escape(sub_label), cell_bold_style),
                 f"{grp['total_pieces_delivered']} / {grp['total_pieces_ordered']}",
-                f"{grp['total_cloth_given']:.2f} m" if grp['has_given_cloth'] else '-',
-                f"{grp['total_cloth_required']:.2f} m",
-                f"{grp['total_cloth_used']:.2f} m",
-                fmt_signed_m(grp['cloth_in_hand']) if grp['has_given_cloth'] else '-',
+                f"{grp['total_cloth_given']:.2f} {grp_u_lbl}" if grp['has_given_cloth'] else '-',
+                f"{grp['total_cloth_required']:.2f} {grp_u_lbl}",
+                f"{grp['total_cloth_used']:.2f} {grp_u_lbl}",
+                fmt_signed_m(grp['cloth_in_hand'], grp_unit) if grp['has_given_cloth'] else '-',
                 ''
             ])
 

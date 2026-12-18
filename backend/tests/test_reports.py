@@ -524,3 +524,139 @@ def test_cloth_tally_product_group_subtotals_and_cloth_in_hand(client, db):
     assert res_pdf.status_code == 200
     assert res_pdf.content.startswith(b"%PDF")
     assert len(res_pdf.content) > 500
+
+
+def test_filter_endpoints_alphabetical_order(client, db):
+    """Verify schools, tailors, and products endpoints return case-insensitive alphabetical order."""
+    db.add_all([
+        models.Tailor(name="zebra AlphaTest Tailor"),
+        models.Tailor(name="Alpha AlphaTest Tailor"),
+        models.Tailor(name="munninder AlphaTest Tailor"),
+        models.School(name="zeta AlphaTest School"),
+        models.School(name="Apex AlphaTest School"),
+        models.School(name="elite AlphaTest School"),
+        models.Product(name="zipper AlphaTest Jacket"),
+        models.Product(name="Box AlphaTest Skirt"),
+        models.Product(name="half AlphaTest Pant"),
+    ])
+    db.commit()
+
+    tailors = client.get("/master-data/tailors").json()
+    tailor_names = [t["name"] for t in tailors]
+    assert tailor_names == sorted(tailor_names, key=lambda n: n.lower())
+
+    schools = client.get("/schools/").json()
+    school_names = [s["name"] for s in schools]
+    assert school_names == sorted(school_names, key=lambda n: n.lower())
+
+    products = client.get("/master-data/products").json()
+    product_names = [p["name"] for p in products]
+    assert product_names == sorted(product_names, key=lambda n: n.lower())
+
+
+def test_cloth_tally_product_filter_and_line_group_statuses(client, db):
+    """
+    Mirrors multi-product Order #89:
+    - Pant: 2 sizes, both 10/10 delivered -> line_status Completed, group_status Completed
+    - Skirt: 2 sizes, both 0/10 delivered -> line_status Pending, group_status Pending
+    - Shirt: size 18 is 10/10 (given_cloth=30.0 on first line), size 20 is 4/10, size 22 is 0/10
+      -> line_statuses Completed / In Progress / Pending, group_status In Progress (given_cloth preserved!)
+    Overall order.status is In Progress.
+    """
+    tailor = models.Tailor(name="Munninder Test")
+    school = models.School(name="Elite Test")
+    pant = models.Product(name="Half Elastic Pant Test")
+    skirt = models.Product(name="Box Model Skirt Test")
+    shirt = models.Product(name="Half Shirt Test")
+    db.add_all([tailor, school, pant, skirt, shirt])
+    db.commit()
+
+    p24 = models.Size(product_id=pant.id, label="24", order_index=1)
+    p26 = models.Size(product_id=pant.id, label="26", order_index=2)
+    sk16 = models.Size(product_id=skirt.id, label="16", order_index=1)
+    sk18 = models.Size(product_id=skirt.id, label="18", order_index=2)
+    sh18 = models.Size(product_id=shirt.id, label="18", order_index=1)
+    sh20 = models.Size(product_id=shirt.id, label="20", order_index=2)
+    sh22 = models.Size(product_id=shirt.id, label="22", order_index=3)
+    db.add_all([p24, p26, sk16, sk18, sh18, sh20, sh22])
+    db.commit()
+
+    order = models.Order(
+        tailor_id=tailor.id,
+        status="In Progress",
+        created_at=datetime(2026, 5, 27, 10, 0, 0),
+        slip_no="080"
+    )
+    db.add(order)
+    db.commit()
+
+    # Pant lines (given_cloth = 15.0 on first line)
+    l_p24 = models.OrderLine(order_id=order.id, product_id=pant.id, size_id=p24.id, school_id=school.id, fabric_width_inches=60, material_req_per_unit=0.7, unit="meters", quantity=10, total_material_req=7.0, given_cloth=15.0)
+    l_p26 = models.OrderLine(order_id=order.id, product_id=pant.id, size_id=p26.id, school_id=school.id, fabric_width_inches=60, material_req_per_unit=0.8, unit="meters", quantity=10, total_material_req=8.0, given_cloth=None)
+
+    # Skirt lines (0 delivered, given_cloth = 18.0 on first line)
+    l_sk16 = models.OrderLine(order_id=order.id, product_id=skirt.id, size_id=sk16.id, school_id=school.id, fabric_width_inches=60, material_req_per_unit=0.8, unit="meters", quantity=10, total_material_req=8.0, given_cloth=18.0)
+    l_sk18 = models.OrderLine(order_id=order.id, product_id=skirt.id, size_id=sk18.id, school_id=school.id, fabric_width_inches=60, material_req_per_unit=1.0, unit="meters", quantity=10, total_material_req=10.0, given_cloth=None)
+
+    # Shirt lines (mixed deliveries, given_cloth = 30.0 on first completed size line)
+    l_sh18 = models.OrderLine(order_id=order.id, product_id=shirt.id, size_id=sh18.id, school_id=school.id, fabric_width_inches=36, material_req_per_unit=1.0, unit="meters", quantity=10, total_material_req=10.0, given_cloth=30.0)
+    l_sh20 = models.OrderLine(order_id=order.id, product_id=shirt.id, size_id=sh20.id, school_id=school.id, fabric_width_inches=36, material_req_per_unit=1.0, unit="meters", quantity=10, total_material_req=10.0, given_cloth=None)
+    l_sh22 = models.OrderLine(order_id=order.id, product_id=shirt.id, size_id=sh22.id, school_id=school.id, fabric_width_inches=36, material_req_per_unit=1.0, unit="meters", quantity=10, total_material_req=10.0, given_cloth=None)
+
+    db.add_all([l_p24, l_p26, l_sk16, l_sk18, l_sh18, l_sh20, l_sh22])
+    db.commit()
+
+    db.add_all([
+        models.Delivery(order_line_id=l_p24.id, quantity_delivered=10, date_delivered=datetime(2026, 5, 28, 10, 0, 0)),
+        models.Delivery(order_line_id=l_p26.id, quantity_delivered=10, date_delivered=datetime(2026, 5, 28, 10, 0, 0)),
+        models.Delivery(order_line_id=l_sh18.id, quantity_delivered=10, date_delivered=datetime(2026, 5, 28, 10, 0, 0)),
+        models.Delivery(order_line_id=l_sh20.id, quantity_delivered=4, date_delivered=datetime(2026, 5, 28, 10, 0, 0)),
+    ])
+    db.commit()
+
+    # 1. Unfiltered status check: verify per-line statuses and group statuses inside an In Progress order
+    res_all = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}")
+    assert res_all.status_code == 200
+    groups = {g["product_id"]: g for g in res_all.json()["all_product_groups"]}
+
+    assert groups[pant.id]["group_status"] == "Completed"
+    assert [it["line_status"] for it in groups[pant.id]["items"]] == ["Completed", "Completed"]
+
+    assert groups[skirt.id]["group_status"] == "Pending"
+    assert [it["line_status"] for it in groups[skirt.id]["items"]] == ["Pending", "Pending"]
+
+    assert groups[shirt.id]["group_status"] == "In Progress"
+    assert [it["line_status"] for it in groups[shirt.id]["items"]] == ["Completed", "In Progress", "Pending"]
+
+    # 2. Filter by Status = Pending + In Progress (excludes Completed Pant group, keeps Skirt & Shirt with full given_cloth)
+    res_open = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&status=Pending&status=In%20Progress")
+    assert res_open.status_code == 200
+    open_data = res_open.json()
+    open_groups = {g["product_id"]: g for g in open_data["all_product_groups"]}
+    assert pant.id not in open_groups
+    assert skirt.id in open_groups
+    assert shirt.id in open_groups
+    assert open_groups[skirt.id]["total_cloth_given"] == 18.0
+    assert open_groups[shirt.id]["total_cloth_given"] == 30.0
+    assert open_data["overall_summary"]["total_cloth_given"] == 48.0
+
+    # 3. Filter by Status = Completed (finds Completed Pant group inside In Progress order)
+    res_done = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&status=Completed")
+    assert res_done.status_code == 200
+    done_groups = {g["product_id"]: g for g in res_done.json()["all_product_groups"]}
+    assert list(done_groups.keys()) == [pant.id]
+    assert done_groups[pant.id]["total_pieces_delivered"] == 20
+
+    # 4. Filter by Product (single and multiple) + PDF export
+    res_prod = client.get(f"/reports/cloth-tally?tailor_id={tailor.id}&product_id={skirt.id}&product_id={pant.id}")
+    assert res_prod.status_code == 200
+    prod_data = res_prod.json()
+    assert prod_data["filters"]["product_ids"] == [skirt.id, pant.id]
+    assert prod_data["filters"]["product_name"] == "Box Model Skirt Test, Half Elastic Pant Test"
+    assert prod_data["overall_summary"]["total_pieces_ordered"] == 40
+    assert prod_data["overall_summary"]["total_cloth_given"] == 33.0
+
+    res_prod_pdf = client.get(f"/reports/cloth-tally/pdf?tailor_id={tailor.id}&product_id={skirt.id}")
+    assert res_prod_pdf.status_code == 200
+    assert res_prod_pdf.content.startswith(b"%PDF")
+    assert "box_model_skirt_test" in res_prod_pdf.headers.get("content-disposition", "")

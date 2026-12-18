@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List
 
@@ -11,8 +12,14 @@ router = APIRouter(
 )
 
 @router.get("/", response_model=List[schemas.School])
-def read_schools(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
-    schools = db.query(models.School).order_by(models.School.name).offset(skip).limit(limit).all()
+def read_schools(skip: int = 0, limit: int = 1000, db: Session = Depends(get_db)):
+    schools = (
+        db.query(models.School)
+        .order_by(func.lower(models.School.name), models.School.id)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
     return schools
 
 @router.post("/", response_model=schemas.School)

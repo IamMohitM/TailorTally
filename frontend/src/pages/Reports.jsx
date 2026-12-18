@@ -9,6 +9,14 @@ const STATUS_OPTIONS = [
   { value: 'Completed', label: 'Completed' },
 ];
 
+const sortByNameAlpha = (items = []) =>
+  [...items].sort((a, b) =>
+    (a?.name || '').trim().localeCompare((b?.name || '').trim(), undefined, {
+      sensitivity: 'base',
+      numeric: true,
+    })
+  );
+
 export default function Reports() {
   const { showToast } = useNotification();
 
@@ -17,27 +25,31 @@ export default function Reports() {
   const [endDate, setEndDate] = useState('');
   const [selectedSchoolIds, setSelectedSchoolIds] = useState([]);
   const [selectedTailorIds, setSelectedTailorIds] = useState([]);
+  const [selectedProductIds, setSelectedProductIds] = useState([]);
   const [selectedStatuses, setSelectedStatuses] = useState([]);
 
   // Dropdown options
   const [schools, setSchools] = useState([]);
   const [tailors, setTailors] = useState([]);
+  const [products, setProducts] = useState([]);
 
   // Report Data
   const [reportData, setReportData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expandedTailors, setExpandedTailors] = useState({});
 
-  // Load Schools and Tailors for dropdowns
+  // Load Schools, Tailors, and Products for dropdowns (sorted alphabetically)
   useEffect(() => {
     async function loadOptions() {
       try {
-        const [schoolsData, tailorsData] = await Promise.all([
+        const [schoolsData, tailorsData, productsData] = await Promise.all([
           fetchAPI('/schools/'),
-          fetchAPI('/master-data/tailors/')
+          fetchAPI('/master-data/tailors'),
+          fetchAPI('/master-data/products')
         ]);
-        setSchools(schoolsData || []);
-        setTailors(tailorsData || []);
+        setSchools(sortByNameAlpha(schoolsData || []));
+        setTailors(sortByNameAlpha(tailorsData || []));
+        setProducts(sortByNameAlpha(productsData || []));
       } catch (err) {
         console.error("Failed to load filter options:", err);
       }
@@ -51,6 +63,7 @@ export default function Reports() {
     if (endDate) params.append('end_date', endDate);
     selectedSchoolIds.forEach((id) => params.append('school_id', id));
     selectedTailorIds.forEach((id) => params.append('tailor_id', id));
+    selectedProductIds.forEach((id) => params.append('product_id', id));
     selectedStatuses.forEach((st) => params.append('status', st));
     const qs = params.toString();
     return qs ? `?${qs}` : '';
@@ -73,13 +86,14 @@ export default function Reports() {
 
   useEffect(() => {
     fetchReport();
-  }, [startDate, endDate, selectedSchoolIds, selectedTailorIds, selectedStatuses]);
+  }, [startDate, endDate, selectedSchoolIds, selectedTailorIds, selectedProductIds, selectedStatuses]);
 
   const handleClearFilters = () => {
     setStartDate('');
     setEndDate('');
     setSelectedSchoolIds([]);
     setSelectedTailorIds([]);
+    setSelectedProductIds([]);
     setSelectedStatuses([]);
   };
 
@@ -128,11 +142,18 @@ export default function Reports() {
         } else if (selectedSchoolIds.length > 1) {
           schoolPart = `${selectedSchoolIds.length}_schools`;
         }
+        let productPart = '';
+        if (selectedProductIds.length === 1) {
+          const prodObj = products.find((p) => String(p.id) === String(selectedProductIds[0]));
+          productPart = prodObj ? `_${prodObj.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}` : '_product';
+        } else if (selectedProductIds.length > 1) {
+          productPart = `_${selectedProductIds.length}_products`;
+        }
         const statusPart = selectedStatuses.length > 0
           ? `_${selectedStatuses.map((s) => s.toLowerCase().replace(/[^a-z0-9]/g, '_')).join('_')}`
           : '';
         const datePart = (startDate || 'earliest') + '_to_' + (endDate || 'latest');
-        filename = `cloth_tally_report_${schoolPart}${statusPart}_${datePart}.pdf`;
+        filename = `cloth_tally_report_${schoolPart}${productPart}${statusPart}_${datePart}.pdf`;
       }
 
       const blobUrl = window.URL.createObjectURL(blob);
@@ -260,6 +281,17 @@ export default function Reports() {
           </div>
 
           <div className="flex items-center gap-2" style={{ minWidth: '170px', flex: '1 1 170px' }}>
+            <span style={{ fontWeight: '600', color: '#475569' }}>Product:</span>
+            <MultiSelectDropdown
+              options={products.map((p) => ({ value: p.id, label: p.name }))}
+              selectedValues={selectedProductIds}
+              onChange={setSelectedProductIds}
+              allLabel="All Products"
+              placeholderSearch="Search products..."
+            />
+          </div>
+
+          <div className="flex items-center gap-2" style={{ minWidth: '170px', flex: '1 1 170px' }}>
             <span style={{ fontWeight: '600', color: '#475569' }}>Status:</span>
             <MultiSelectDropdown
               options={STATUS_OPTIONS}
@@ -269,7 +301,7 @@ export default function Reports() {
             />
           </div>
 
-          {(startDate || endDate || selectedSchoolIds.length > 0 || selectedTailorIds.length > 0 || selectedStatuses.length > 0) && (
+          {(startDate || endDate || selectedSchoolIds.length > 0 || selectedTailorIds.length > 0 || selectedProductIds.length > 0 || selectedStatuses.length > 0) && (
             <button
               className="btn secondary"
               onClick={handleClearFilters}
@@ -291,7 +323,7 @@ export default function Reports() {
           <div className="print-only report-print-header">
             <h2 style={{ margin: 0, fontSize: '12pt' }}>Tailor Tally — Cloth Allocation &amp; Orders Report</h2>
             <div style={{ fontSize: '7.5pt', color: '#475569', marginTop: '2px' }}>
-              Generated: {new Date().toLocaleDateString('en-GB')} {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} | Period: {(activeFilters.start_date || activeFilters.end_date) ? `${activeFilters.start_date || 'Earliest'} to ${activeFilters.end_date || 'Latest'}` : 'All Historical Orders'} | School: {activeFilters.school_name || 'All Schools'} | Tailor: {activeFilters.tailor_name || 'All Tailors'} | Status: {activeFilters.status_label || 'All Statuses'}
+              Generated: {new Date().toLocaleDateString('en-GB')} {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} | Period: {(activeFilters.start_date || activeFilters.end_date) ? `${activeFilters.start_date || 'Earliest'} to ${activeFilters.end_date || 'Latest'}` : 'All Historical Orders'} | School: {activeFilters.school_name || 'All Schools'} | Tailor: {activeFilters.tailor_name || 'All Tailors'} | Product: {activeFilters.product_name || 'All Products'} | Status: {activeFilters.status_label || 'All Statuses'}
             </div>
           </div>
 
@@ -580,9 +612,14 @@ export default function Reports() {
                                       -
                                     </td>
                                     <td style={{ textAlign: 'center' }}>
-                                      <span className={`badge ${item.order_status === 'Completed' ? 'badge-success' : item.order_status === 'In Progress' ? 'badge-warning' : 'badge-neutral'}`}>
-                                        {item.order_status}
-                                      </span>
+                                      {(() => {
+                                        const rowStatus = item.line_status || item.order_status;
+                                        return (
+                                          <span className={`badge ${rowStatus === 'Completed' ? 'badge-success' : rowStatus === 'In Progress' ? 'badge-warning' : 'badge-neutral'}`}>
+                                            {rowStatus}
+                                          </span>
+                                        );
+                                      })()}
                                     </td>
                                   </tr>
                                 ))}
@@ -697,7 +734,7 @@ export default function Reports() {
                             <td style={{ textAlign: 'right' }}>
                               -
                             </td>
-                            <td style={{ textAlign: 'center' }}>{item.order_status}</td>
+                            <td style={{ textAlign: 'center' }}>{item.line_status || item.order_status}</td>
                           </tr>
                         ))}
                         <tr className="product-subtotal-row">

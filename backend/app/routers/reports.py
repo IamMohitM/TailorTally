@@ -81,6 +81,35 @@ def normalize_status_list(statuses: Optional[Union[str, List[str]]]) -> List[str
                 result.append(norm)
     return result
 
+def derive_line_status(
+    qty: int,
+    del_qty: int,
+    order_status: Optional[str],
+    order_has_any_delivery: bool
+) -> str:
+    """Derive per-line status while preserving manual order-level status overrides when no deliveries exist."""
+    if order_status == "Completed":
+        return "Completed"
+    if qty > 0 and del_qty >= qty:
+        return "Completed"
+    if del_qty > 0:
+        return "In Progress"
+    if not order_has_any_delivery and order_status == "In Progress":
+        return "In Progress"
+    return "Pending"
+
+
+def derive_group_status(line_statuses: List[str]) -> str:
+    """Derive product-group status from its constituent size-line statuses."""
+    if not line_statuses:
+        return "Pending"
+    if all(st == "Completed" for st in line_statuses):
+        return "Completed"
+    if any(st in ("In Progress", "Completed") for st in line_statuses):
+        return "In Progress"
+    return "Pending"
+
+
 def _build_product_groups(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Group order line items by (order_id, school_id, product_id, unit) for accurate per-product subtotals."""
     groups_map: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
@@ -96,6 +125,7 @@ def _build_product_groups(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "slip_no": it["slip_no"],
                 "order_date": it["order_date"],
                 "order_status": it["order_status"],
+                "group_status": it.get("group_status") or it.get("line_status") or it["order_status"],
                 "tailor_id": it["tailor_id"],
                 "tailor_name": it["tailor_name"],
                 "school_id": it["school_id"],
@@ -130,6 +160,10 @@ def _build_product_groups(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for key in group_order:
         grp = groups_map[key]
         grp["items"].sort(key=lambda x: (x.get("size_order_index", 0), x.get("size_id", 0), x.get("line_id", 0)))
+        grp["group_status"] = derive_group_status([
+            x.get("line_status") or x.get("order_status") or "Pending"
+            for x in grp["items"]
+        ])
         given = round(grp["total_cloth_given"], 2)
         required = round(grp["total_cloth_required"], 2)
         used = round(grp["total_cloth_used"], 2)
@@ -151,12 +185,14 @@ def calculate_cloth_tally_data(
     end_date: Optional[str] = None,
     school_id: Optional[Union[int, List[int]]] = None,
     tailor_id: Optional[Union[int, List[int]]] = None,
+    product_id: Optional[Union[int, List[int]]] = None,
     status: Optional[Union[str, List[str]]] = None
 ) -> Dict[str, Any]:
     start_dt = parse_datetime_param(start_date, is_end_of_day=False)
     end_dt = parse_datetime_param(end_date, is_end_of_day=True)
     school_ids = normalize_int_list(school_id)
     tailor_ids = normalize_int_list(tailor_id)
+    product_ids = normalize_int_list(product_id)
     statuses = normalize_status_list(status)
 
     orders_query = db.query(models.Order)
@@ -167,26 +203,29 @@ def calculate_cloth_tally_data(
         orders_query = orders_query.filter(models.Order.created_at <= end_dt)
     if tailor_ids:
         orders_query = orders_query.filter(models.Order.tailor_id.in_(tailor_ids))
-    if statuses:
-        orders_query = orders_query.filter(models.Order.status.in_(statuses))
 
     orders = orders_query.order_by(models.Order.created_at.desc(), models.Order.id.desc()).all()
 
     selected_school_name = "All Schools"
     if school_ids:
         school_objs = db.query(models.School).filter(models.School.id.in_(school_ids)).all()
-        school_name_map = {s.id: s.name for s in school_objs}
-        school_names = [school_name_map[sid] for sid in school_ids if sid in school_name_map]
+        school_names = sorted([s.name for s in school_objs if s.name], key=lambda n: n.lower())
         if school_names:
             selected_school_name = ", ".join(school_names)
 
     selected_tailor_name = "All Tailors"
     if tailor_ids:
         tailor_objs = db.query(models.Tailor).filter(models.Tailor.id.in_(tailor_ids)).all()
-        tailor_name_map = {t.id: t.name for t in tailor_objs}
-        tailor_names = [tailor_name_map[tid] for tid in tailor_ids if tid in tailor_name_map]
+        tailor_names = sorted([t.name for t in tailor_objs if t.name], key=lambda n: n.lower())
         if tailor_names:
             selected_tailor_name = ", ".join(tailor_names)
+
+    selected_product_name = "All Products"
+    if product_ids:
+        product_objs = db.query(models.Product).filter(models.Product.id.in_(product_ids)).all()
+        product_names = sorted([p.name for p in product_objs if p.name], key=lambda n: n.lower())
+        if product_names:
+            selected_product_name = ", ".join(product_names)
 
     filtered_orders_map = {}
     tailor_map: Dict[int, Dict[str, Any]] = {}
@@ -201,13 +240,41 @@ def calculate_cloth_tally_data(
     total_cloth_pending = 0.0
 
     for order in orders:
-        matching_lines = []
+        line_del_map: Dict[int, int] = {}
+        order_has_any_delivery = False
+        for ol in order.order_lines:
+            d_qty = sum((d.quantity_delivered or 0) for d in ol.deliveries)
+            line_del_map[ol.id] = d_qty
+            if d_qty > 0:
+                order_has_any_delivery = True
+
+        # Filter by school_id and product_id first, then group by product group to compute & filter by group_status
+        candidate_groups: Dict[Tuple[Any, ...], List[Tuple[Any, int, str]]] = {}
+        candidate_group_order: List[Tuple[Any, ...]] = []
+
         for line in order.order_lines:
             if school_ids and line.school_id not in school_ids:
                 continue
-            matching_lines.append(line)
+            if product_ids and line.product_id not in product_ids:
+                continue
+            del_qty = line_del_map.get(line.id, 0)
+            l_status = derive_line_status(line.quantity or 0, del_qty, order.status, order_has_any_delivery)
+            g_key = (line.school_id, line.product_id, line.unit or "meters")
+            if g_key not in candidate_groups:
+                candidate_group_order.append(g_key)
+                candidate_groups[g_key] = []
+            candidate_groups[g_key].append((line, del_qty, l_status))
 
-        if not matching_lines:
+        matching_line_tuples: List[Tuple[Any, int, str, str]] = []
+        for g_key in candidate_group_order:
+            g_entries = candidate_groups[g_key]
+            g_status = derive_group_status([entry[2] for entry in g_entries])
+            if statuses and g_status not in statuses:
+                continue
+            for line_obj, del_qty, l_status in g_entries:
+                matching_line_tuples.append((line_obj, del_qty, l_status, g_status))
+
+        if not matching_line_tuples:
             continue
 
         filtered_orders_map[order.id] = order
@@ -246,9 +313,8 @@ def calculate_cloth_tally_data(
         order_cloth_used = 0.0
         order_schools = set()
 
-        for line in matching_lines:
+        for line, del_qty, line_status, group_status in matching_line_tuples:
             qty = line.quantity or 0
-            del_qty = sum(d.quantity_delivered for d in line.deliveries)
             pend_qty = max(0, qty - del_qty)
             mat_rate = line.material_req_per_unit or 0.0
             line_tot_req = line.total_material_req if line.total_material_req is not None else (qty * mat_rate)
@@ -320,6 +386,8 @@ def calculate_cloth_tally_data(
                 "slip_no": order.slip_no or "",
                 "order_date": order.created_at.strftime("%Y-%m-%d") if order.created_at else "-",
                 "order_status": order.status,
+                "line_status": line_status,
+                "group_status": group_status,
                 "tailor_id": tid,
                 "tailor_name": tname,
                 "school_id": s_id,
@@ -357,11 +425,11 @@ def calculate_cloth_tally_data(
             "cloth_required": round(order_cloth_required, 2),
             "cloth_used": round(order_cloth_used, 2),
             "cloth_in_hand": round(order_cloth_given - order_cloth_used, 2),
-            "schools": sorted(list(order_schools))
+            "schools": sorted(list(order_schools), key=lambda s: s.lower())
         })
 
     tailor_summaries = []
-    for t_id, data in sorted(tailor_map.items(), key=lambda x: x[1]["tailor_name"]):
+    for t_id, data in sorted(tailor_map.items(), key=lambda x: (x[1]["tailor_name"] or "").lower()):
         ord_count = len(data["order_ids"])
         tot_ord = data["total_pieces_ordered"]
         tot_del = data["total_pieces_delivered"]
@@ -377,7 +445,7 @@ def calculate_cloth_tally_data(
             "phone": data["phone"],
             "email": data["email"],
             "orders_count": ord_count,
-            "schools_involved": sorted(list(data["schools_involved"])),
+            "schools_involved": sorted(list(data["schools_involved"]), key=lambda s: s.lower()),
             "total_pieces_ordered": tot_ord,
             "total_pieces_delivered": tot_del,
             "total_pieces_pending": data["total_pieces_pending"],
@@ -393,7 +461,10 @@ def calculate_cloth_tally_data(
 
     school_details = []
     all_product_groups: List[Dict[str, Any]] = []
-    for s_id, s_data in sorted(school_map.items(), key=lambda x: (x[1]["school_name"] == "General / Unassigned", x[1]["school_name"])):
+    for s_id, s_data in sorted(
+        school_map.items(),
+        key=lambda x: (x[1]["school_name"] == "General / Unassigned", (x[1]["school_name"] or "").lower())
+    ):
         given = round(s_data["total_cloth_given"], 2)
         required = round(s_data["total_cloth_required"], 2)
         used = round(s_data["total_cloth_used"], 2)
@@ -414,7 +485,7 @@ def calculate_cloth_tally_data(
             "total_cloth_pending": pending,
             "cloth_balance": round(given - required, 2),
             "cloth_in_hand": round(given - used, 2),
-            "tailors_involved": sorted(list(s_data["tailors_involved"])),
+            "tailors_involved": sorted(list(s_data["tailors_involved"]), key=lambda s: s.lower()),
             "items": s_data["items"],
             "product_groups": prod_groups
         })
@@ -444,6 +515,9 @@ def calculate_cloth_tally_data(
             "tailor_id": tailor_ids[0] if len(tailor_ids) == 1 else None,
             "tailor_ids": tailor_ids,
             "tailor_name": selected_tailor_name,
+            "product_id": product_ids[0] if len(product_ids) == 1 else None,
+            "product_ids": product_ids,
+            "product_name": selected_product_name,
             "status": statuses[0] if len(statuses) == 1 else None,
             "statuses": statuses,
             "status_label": ", ".join(statuses) if statuses else "All Statuses"
@@ -460,10 +534,11 @@ def get_cloth_tally_report(
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD or ISO)"),
     school_id: Optional[List[int]] = Query(None, description="Filter by one or more school IDs"),
     tailor_id: Optional[List[int]] = Query(None, description="Filter by one or more tailor IDs"),
-    status: Optional[List[str]] = Query(None, description="Filter by one or more order statuses (Pending, In Progress, Completed)"),
+    product_id: Optional[List[int]] = Query(None, description="Filter by one or more product IDs"),
+    status: Optional[List[str]] = Query(None, description="Filter by one or more statuses (Pending, In Progress, Completed)"),
     db: Session = Depends(get_db)
 ):
-    return calculate_cloth_tally_data(db, start_date, end_date, school_id, tailor_id, status)
+    return calculate_cloth_tally_data(db, start_date, end_date, school_id, tailor_id, product_id, status)
 
 @router.get("/cloth-tally/pdf")
 def get_cloth_tally_pdf(
@@ -471,10 +546,11 @@ def get_cloth_tally_pdf(
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD or ISO)"),
     school_id: Optional[List[int]] = Query(None, description="Filter by one or more school IDs"),
     tailor_id: Optional[List[int]] = Query(None, description="Filter by one or more tailor IDs"),
-    status: Optional[List[str]] = Query(None, description="Filter by one or more order statuses (Pending, In Progress, Completed)"),
+    product_id: Optional[List[int]] = Query(None, description="Filter by one or more product IDs"),
+    status: Optional[List[str]] = Query(None, description="Filter by one or more statuses (Pending, In Progress, Completed)"),
     db: Session = Depends(get_db)
 ):
-    data = calculate_cloth_tally_data(db, start_date, end_date, school_id, tailor_id, status)
+    data = calculate_cloth_tally_data(db, start_date, end_date, school_id, tailor_id, product_id, status)
 
     filters = data["filters"]
     overall = data["overall_summary"]
@@ -543,6 +619,7 @@ def get_cloth_tally_pdf(
         f"<b>Period:</b> {xml_escape(period_str)} | "
         f"<b>School:</b> {xml_escape(filters['school_name'])} | "
         f"<b>Tailor:</b> {xml_escape(filters['tailor_name'])} | "
+        f"<b>Product:</b> {xml_escape(filters['product_name'])} | "
         f"<b>Status:</b> {xml_escape(filters['status_label'])}"
     )
     story.append(Paragraph(meta_text, meta_style))
@@ -631,7 +708,7 @@ def get_cloth_tally_pdf(
                     req_str,
                     used_str,
                     in_hand_str,
-                    it['order_status']
+                    it.get('line_status') or it['order_status']
                 ])
 
             sub_idx = len(s_rows)
@@ -707,12 +784,19 @@ def get_cloth_tally_pdf(
     else:
         school_slug = "all_schools"
 
+    if len(filters['product_ids']) == 1:
+        product_slug = "_" + filters['product_name'].lower().replace(' ', '_').replace('/', '_')
+    elif len(filters['product_ids']) > 1:
+        product_slug = f"_{len(filters['product_ids'])}_products"
+    else:
+        product_slug = ""
+
     date_slug = (filters['start_date'] or 'earliest') + '_to_' + (filters['end_date'] or 'latest')
     if filters['statuses']:
         status_slug = "_".join(s.lower().replace(' ', '_') for s in filters['statuses'])
-        filename = f"cloth_tally_report_{school_slug}_{status_slug}_{date_slug}.pdf"
+        filename = f"cloth_tally_report_{school_slug}{product_slug}_{status_slug}_{date_slug}.pdf"
     else:
-        filename = f"cloth_tally_report_{school_slug}_{date_slug}.pdf"
+        filename = f"cloth_tally_report_{school_slug}{product_slug}_{date_slug}.pdf"
 
     return Response(
         content=pdf_bytes,

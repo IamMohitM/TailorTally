@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from io import BytesIO
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List
 from .. import models, schemas
@@ -15,8 +16,14 @@ router = APIRouter(
 # --- Products ---
 
 @router.get("/products", response_model=List[schemas.Product])
-def read_products(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
-    products = db.query(models.Product).order_by(models.Product.name).offset(skip).limit(limit).all()
+def read_products(skip: int = 0, limit: int = 1000, db: Session = Depends(get_db)):
+    products = (
+        db.query(models.Product)
+        .order_by(func.lower(models.Product.name), models.Product.id)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
     return products
 
 @router.post("/products", response_model=schemas.Product)
@@ -115,7 +122,11 @@ def read_material_rules(size_id: int, db: Session = Depends(get_db)):
 
 @router.get("/tailors", response_model=List[schemas.Tailor])
 def read_tailors(db: Session = Depends(get_db)):
-    return db.query(models.Tailor).all()
+    return (
+        db.query(models.Tailor)
+        .order_by(func.lower(models.Tailor.name), models.Tailor.id)
+        .all()
+    )
 
 @router.post("/tailors", response_model=schemas.Tailor)
 def create_tailor(tailor: schemas.TailorCreate, db: Session = Depends(get_db)):

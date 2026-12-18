@@ -6,7 +6,8 @@ def db_seed(db: Session = None, db_engine = None):
     target_engine = db_engine if db_engine else engine
     Base.metadata.create_all(bind=target_engine)
     
-    if db is None:
+    owns_session = db is None
+    if owns_session:
         db = SessionLocal()
     
     # Check if DB is already seeded (check Tailors)
@@ -131,7 +132,8 @@ def db_seed(db: Session = None, db_engine = None):
         db.commit()
 
     db.commit()
-    db.close()
+    if owns_session:
+        db.close()
     print("Seed data initialized.")
 
 if __name__ == "__main__":

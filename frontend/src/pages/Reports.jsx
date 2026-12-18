@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { fetchAPI } from '../api';
+import { Link } from 'react-router-dom';
+import { API_BASE_URL, fetchAPI } from '../api';
 import { useNotification } from '../components/Notification';
 import MultiSelectDropdown from '../components/MultiSelectDropdown';
 
@@ -113,7 +114,7 @@ export default function Reports() {
     showToast("Generating PDF report...", "info");
 
     try {
-      const downloadUrl = `http://localhost:8000/reports/cloth-tally/pdf${buildFilterQueryString()}`;
+      const downloadUrl = `${API_BASE_URL}/reports/cloth-tally/pdf${buildFilterQueryString()}`;
 
       const res = await fetch(downloadUrl);
       if (!res.ok) {
@@ -450,9 +451,9 @@ export default function Reports() {
                                       return (
                                         <tr key={ord.order_id}>
                                           <td>
-                                            <a href={`/orders/${ord.order_id}`} style={{ color: '#2563eb', fontWeight: '600' }}>
+                                            <Link to={`/orders/${ord.order_id}`} style={{ color: '#2563eb', fontWeight: '600' }}>
                                               #{ord.order_id}
-                                            </a>
+                                            </Link>
                                           </td>
                                           <td>{ord.slip_no}</td>
                                           <td>{ord.created_at}</td>
@@ -582,9 +583,9 @@ export default function Reports() {
                                 {grp.items.map((item) => (
                                   <tr key={item.line_id}>
                                     <td>
-                                      <a href={`/orders/${item.order_id}`} style={{ color: '#2563eb', fontWeight: '600' }}>
+                                      <Link to={`/orders/${item.order_id}`} style={{ color: '#2563eb', fontWeight: '600' }}>
                                         #{item.order_id}
-                                      </a>
+                                      </Link>
                                       {item.slip_no && (
                                         <span style={{ color: '#64748b', fontSize: '0.75rem', marginLeft: '4px' }}>
                                           ({item.slip_no})

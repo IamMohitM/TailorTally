@@ -17,7 +17,7 @@ class Size(Base):
     __tablename__ = "sizes"
 
     id = Column(Integer, primary_key=True, index=True)
-    product_id = Column(Integer, ForeignKey("products.id"))
+    product_id = Column(Integer, ForeignKey("products.id"), index=True)
     label = Column(String) # e.g., "38", "S", "L"
     order_index = Column(Integer, default=0) # For sorting sizes
     is_active = Column(Boolean, default=True)
@@ -29,7 +29,7 @@ class MaterialRule(Base):
     __tablename__ = "material_rules"
 
     id = Column(Integer, primary_key=True, index=True)
-    size_id = Column(Integer, ForeignKey("sizes.id"))
+    size_id = Column(Integer, ForeignKey("sizes.id"), index=True)
     
     # Fabric width constraint (e.g., 36 or 60 inches). Nullable if not applicable.
     fabric_width_inches = Column(Integer, nullable=True) 
@@ -64,10 +64,10 @@ class Order(Base):
     __tablename__ = "orders"
 
     id = Column(Integer, primary_key=True, index=True)
-    tailor_id = Column(Integer, ForeignKey("tailors.id"))
+    tailor_id = Column(Integer, ForeignKey("tailors.id"), index=True)
     # school_id = Column(Integer, ForeignKey("schools.id"), nullable=True) # REMOVED
-    status = Column(String, default="Pending") # Pending, In Progress, Completed
-    created_at = Column(DateTime, default=datetime.utcnow)
+    status = Column(String, default="Pending", index=True) # Pending, In Progress, Completed
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
     notes = Column(String, nullable=True)
     slip_no = Column(String, nullable=True)
     given_cloth = Column(Float, nullable=True)
@@ -80,10 +80,10 @@ class OrderLine(Base):
     __tablename__ = "order_lines"
 
     id = Column(Integer, primary_key=True, index=True)
-    order_id = Column(Integer, ForeignKey("orders.id"))
-    product_id = Column(Integer, ForeignKey("products.id"))
-    size_id = Column(Integer, ForeignKey("sizes.id"))
-    school_id = Column(Integer, ForeignKey("schools.id"), nullable=True) # MOVED HERE
+    order_id = Column(Integer, ForeignKey("orders.id"), index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), index=True)
+    size_id = Column(Integer, ForeignKey("sizes.id"), index=True)
+    school_id = Column(Integer, ForeignKey("schools.id"), nullable=True, index=True) # MOVED HERE
     
     # Snapshot of the rule used at time of ordering
     fabric_width_inches = Column(Integer, nullable=True)
@@ -106,7 +106,7 @@ class Delivery(Base):
     __tablename__ = "deliveries"
 
     id = Column(Integer, primary_key=True, index=True)
-    order_line_id = Column(Integer, ForeignKey("order_lines.id"))
+    order_line_id = Column(Integer, ForeignKey("order_lines.id"), index=True)
     quantity_delivered = Column(Integer)
     date_delivered = Column(DateTime, default=datetime.utcnow)
 

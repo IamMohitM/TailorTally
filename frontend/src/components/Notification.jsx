@@ -1,13 +1,15 @@
-import React, { useState, useEffect, createContext, useContext } from 'react';
+import React, { useState, useRef, createContext, useContext } from 'react';
 
 const NotificationContext = createContext();
 
 export function NotificationProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const [modal, setModal] = useState(null);
+  const nextToastId = useRef(0);
 
   const showToast = (message, type = 'info') => {
-    const id = Date.now();
+    nextToastId.current += 1;
+    const id = `${Date.now()}-${nextToastId.current}`;
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));

@@ -719,3 +719,89 @@ def test_dashboard_and_reports_do_not_mix_grams_with_meters(client, db):
     pdf_res = client.get(f"/reports/cloth-tally/pdf?tailor_id={tailor.id}")
     assert pdf_res.status_code == 200
     assert pdf_res.content.startswith(b"%PDF-")
+
+
+def test_pdf_filename_sanitizes_windows_illegal_chars_and_iso_z_dates(client, db):
+    """PDF filenames strip Windows-illegal chars and ISO Z dates compare cleanly against naive UTC."""
+    from app.routers.reports import parse_datetime_param
+
+    # ISO Z date parses to naive UTC datetime
+    parsed = parse_datetime_param("2026-06-15T10:30:00Z")
+    assert parsed is not None
+    assert parsed.tzinfo is None
+    assert parsed.year == 2026 and parsed.month == 6 and parsed.day == 15
+
+    # School with quotes/colons/question marks/slashes
+    special_school = models.School(name='St. Mary\'s "A/B": Primary?')
+    db.add(special_school)
+    db.commit()
+    db.refresh(special_school)
+
+    pdf_res = client.get(
+        f"/reports/cloth-tally/pdf?school_id={special_school.id}&start_date=2026-01-01T00:00:00Z"
+    )
+    assert pdf_res.status_code == 200
+    assert pdf_res.content.startswith(b"%PDF-")
+
+    disp = pdf_res.headers.get("content-disposition", "")
+    assert 'filename="' in disp
+    filename = disp.split('filename="', 1)[1].rstrip('"')
+    for forbidden in ['"', ':', '?', '*', '<', '>', '|', '\\', '/']:
+        assert forbidden not in filename, f"Forbidden Windows char {forbidden!r} in {filename!r}"
+
+
+def test_update_schema_is_non_destructive_and_idempotent(tmp_path):
+    """Running update_schema.py on an older shop SQLite DB preserves all rows, adds columns/indexes, and is idempotent."""
+    import sqlite3
+    from scripts.update_schema import update_database_schema
+
+    legacy_db = str(tmp_path / "legacy_shop.db")
+    conn = sqlite3.connect(legacy_db)
+    cur = conn.cursor()
+    # Create legacy schema missing tailors.email, orders.slip_no, orders.given_cloth, order_lines.group_id, etc.
+    cur.executescript(
+        """
+        CREATE TABLE products (id INTEGER PRIMARY KEY, name VARCHAR, category VARCHAR, is_active BOOLEAN);
+        CREATE TABLE sizes (id INTEGER PRIMARY KEY, product_id INTEGER, label VARCHAR, order_index INTEGER, is_active BOOLEAN);
+        CREATE TABLE material_rules (id INTEGER PRIMARY KEY, size_id INTEGER, fabric_width_inches INTEGER, length_required FLOAT, unit VARCHAR);
+        CREATE TABLE tailors (id INTEGER PRIMARY KEY, name VARCHAR, phone VARCHAR, is_active BOOLEAN);
+        CREATE TABLE schools (id INTEGER PRIMARY KEY, name VARCHAR);
+        CREATE TABLE orders (id INTEGER PRIMARY KEY, tailor_id INTEGER, status VARCHAR, created_at DATETIME, notes VARCHAR);
+        CREATE TABLE order_lines (id INTEGER PRIMARY KEY, order_id INTEGER, product_id INTEGER, size_id INTEGER, fabric_width_inches INTEGER, material_req_per_unit FLOAT, unit VARCHAR, quantity INTEGER, total_material_req FLOAT);
+        CREATE TABLE deliveries (id INTEGER PRIMARY KEY, order_line_id INTEGER, quantity_delivered INTEGER, date_delivered DATETIME);
+
+        INSERT INTO tailors (id, name, phone, is_active) VALUES (1, 'Ramesh', '9999999999', 1);
+        INSERT INTO orders (id, tailor_id, status, notes) VALUES (10, 1, 'Pending', 'Shop real order');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    # Run twice to guarantee idempotency
+    assert update_database_schema(legacy_db) is True
+    assert update_database_schema(legacy_db) is True
+
+    conn = sqlite3.connect(legacy_db)
+    cur = conn.cursor()
+
+    # Integrity check
+    assert cur.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+    # Existing shop data 100% preserved
+    assert cur.execute("SELECT name, phone FROM tailors WHERE id = 1").fetchone() == ("Ramesh", "9999999999")
+    assert cur.execute("SELECT status, notes FROM orders WHERE id = 10").fetchone() == ("Pending", "Shop real order")
+
+    # New columns exist
+    tailor_cols = {row[1] for row in cur.execute("PRAGMA table_info(tailors)").fetchall()}
+    order_cols = {row[1] for row in cur.execute("PRAGMA table_info(orders)").fetchall()}
+    line_cols = {row[1] for row in cur.execute("PRAGMA table_info(order_lines)").fetchall()}
+    assert "email" in tailor_cols
+    assert {"slip_no", "given_cloth"}.issubset(order_cols)
+    assert {"given_cloth", "school_id", "group_id"}.issubset(line_cols)
+
+    # Performance indexes exist
+    indexes = {row[1] for row in cur.execute("SELECT type, name FROM sqlite_master WHERE type='index'").fetchall()}
+    assert "ix_orders_tailor_id" in indexes
+    assert "ix_order_lines_order_id" in indexes
+    assert "ix_deliveries_order_line_id" in indexes
+    conn.close()

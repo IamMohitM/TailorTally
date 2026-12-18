@@ -1,8 +1,9 @@
 import sqlite3
 import os
 
-# Database file name - assumed to be in the current working directory (backend/)
-DB_FILE = "tailor_tally.db"
+# Resolve backend/tailor_tally.db relative to this script so it works from any CWD
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_FILE = os.path.join(BACKEND_DIR, "tailor_tally.db")
 
 def add_column_if_not_exists(cursor, table, column, definition):
     try:
@@ -22,24 +23,28 @@ def add_column_if_not_exists(cursor, table, column, definition):
         print(f"Error checking column {column}: {e}")
         return False
         
-    # print(f"Column '{column}' already exists in '{table}'.")
     return False
 
-def main():
-    if not os.path.exists(DB_FILE):
-        print(f"Database file '{DB_FILE}' not found. Skipping schema update.")
-        # Check if it exists in parent dir just in case
-        if os.path.exists(f"../{DB_FILE}"):
-             print(f"Found database in parent directory: ../{DB_FILE}")
-             # We could update that one, but let's stick to the config.
-        return
+def create_index_if_not_exists(cursor, index_name, table, column):
+    try:
+        cursor.execute(f"CREATE INDEX IF NOT EXISTS {index_name} ON {table} ({column})")
+        return True
+    except Exception as e:
+        print(f"Error creating index {index_name} on {table}({column}): {e}")
+        return False
 
-    print(f"Checking for schema updates in: {DB_FILE}")
+def update_database_schema(db_path=DB_FILE):
+    if not os.path.exists(db_path):
+        print(f"Database file '{db_path}' not found. Skipping schema update.")
+        return False
+
+    print(f"Checking for schema updates in: {db_path}")
     
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
 
+        # --- Safe, idempotent column additions (nullable only) ---
         # 1. orders: given_cloth (Float)
         add_column_if_not_exists(cursor, "orders", "given_cloth", "FLOAT")
         
@@ -55,12 +60,36 @@ def main():
         # 4. order_lines: group_id (String)
         add_column_if_not_exists(cursor, "order_lines", "group_id", "VARCHAR")
 
+        # 5. tailors: email (String)
+        add_column_if_not_exists(cursor, "tailors", "email", "VARCHAR")
+
+        # --- Safe, idempotent performance indexes on foreign keys & filter columns ---
+        indexes = [
+            ("ix_sizes_product_id", "sizes", "product_id"),
+            ("ix_material_rules_size_id", "material_rules", "size_id"),
+            ("ix_orders_tailor_id", "orders", "tailor_id"),
+            ("ix_orders_status", "orders", "status"),
+            ("ix_orders_created_at", "orders", "created_at"),
+            ("ix_order_lines_order_id", "order_lines", "order_id"),
+            ("ix_order_lines_product_id", "order_lines", "product_id"),
+            ("ix_order_lines_size_id", "order_lines", "size_id"),
+            ("ix_order_lines_school_id", "order_lines", "school_id"),
+            ("ix_deliveries_order_line_id", "deliveries", "order_line_id"),
+        ]
+        for idx_name, tbl, col in indexes:
+            create_index_if_not_exists(cursor, idx_name, tbl, col)
+
         conn.commit()
         conn.close()
         print("Schema check/update completed.")
+        return True
         
     except Exception as e:
         print(f"An error occurred during schema update: {e}")
+        return False
+
+def main():
+    update_database_schema(DB_FILE)
 
 if __name__ == "__main__":
     main()

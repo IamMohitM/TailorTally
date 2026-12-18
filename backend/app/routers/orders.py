@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Header
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from typing import List, Optional
 from .. import models, schemas
 from ..database import get_db
@@ -158,6 +158,16 @@ def create_order(order: schemas.OrderCreate, db: Session = Depends(get_db)):
 
     return map_order_response(db_order)
 
+def _order_eager_options():
+    return (
+        joinedload(models.Order.tailor),
+        selectinload(models.Order.order_lines).joinedload(models.OrderLine.product),
+        selectinload(models.Order.order_lines).joinedload(models.OrderLine.size),
+        selectinload(models.Order.order_lines).joinedload(models.OrderLine.school),
+        selectinload(models.Order.order_lines).selectinload(models.OrderLine.deliveries),
+    )
+
+
 @router.get("/", response_model=List[schemas.Order])
 def list_orders(
     search: str = None,
@@ -166,7 +176,7 @@ def list_orders(
     school_id: int = None,
     db: Session = Depends(get_db)
 ):
-    query = db.query(models.Order)
+    query = db.query(models.Order).options(*_order_eager_options())
     
     # 1. Search (Order ID, Slip No., or Tailor Name)
     if search and search.strip():
@@ -207,7 +217,12 @@ def list_orders(
 
 @router.get("/{order_id}", response_model=schemas.Order)
 def get_order(order_id: int, db: Session = Depends(get_db)):
-    order = db.query(models.Order).filter(models.Order.id == order_id).first()
+    order = (
+        db.query(models.Order)
+        .options(*_order_eager_options())
+        .filter(models.Order.id == order_id)
+        .first()
+    )
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
     return map_order_response(order)

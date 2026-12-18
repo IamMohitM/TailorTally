@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from typing import Optional, List, Dict, Any, Union, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 import io
+import re
 
 from .. import hashlib_compat  # noqa: F401
 from reportlab.lib import colors
@@ -19,6 +20,12 @@ router = APIRouter(
     tags=["reports"]
 )
 
+def _sanitize_filename_part(value: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", (value or "").strip().lower())
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    return cleaned or "item"
+
+
 def parse_datetime_param(dt_str: Optional[str], is_end_of_day: bool = False) -> Optional[datetime]:
     if not dt_str:
         return None
@@ -28,7 +35,10 @@ def parse_datetime_param(dt_str: Optional[str], is_end_of_day: bool = False) -> 
     try:
         if "T" in dt_str:
             clean_str = dt_str.replace("Z", "+00:00")
-            return datetime.fromisoformat(clean_str)
+            parsed = datetime.fromisoformat(clean_str)
+            if parsed.tzinfo is not None:
+                parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            return parsed
         # Expect YYYY-MM-DD
         dt = datetime.strptime(dt_str, "%Y-%m-%d")
         if is_end_of_day:
@@ -195,7 +205,13 @@ def calculate_cloth_tally_data(
     product_ids = normalize_int_list(product_id)
     statuses = normalize_status_list(status)
 
-    orders_query = db.query(models.Order)
+    orders_query = db.query(models.Order).options(
+        joinedload(models.Order.tailor),
+        selectinload(models.Order.order_lines).joinedload(models.OrderLine.product),
+        selectinload(models.Order.order_lines).joinedload(models.OrderLine.size),
+        selectinload(models.Order.order_lines).joinedload(models.OrderLine.school),
+        selectinload(models.Order.order_lines).selectinload(models.OrderLine.deliveries),
+    )
 
     if start_dt:
         orders_query = orders_query.filter(models.Order.created_at >= start_dt)
@@ -792,22 +808,24 @@ def get_cloth_tally_pdf(
     pdf_bytes = buf.getvalue()
 
     if len(filters['school_ids']) == 1:
-        school_slug = filters['school_name'].lower().replace(' ', '_').replace('/', '_')
+        school_slug = _sanitize_filename_part(filters['school_name'])
     elif len(filters['school_ids']) > 1:
         school_slug = f"{len(filters['school_ids'])}_schools"
     else:
         school_slug = "all_schools"
 
     if len(filters['product_ids']) == 1:
-        product_slug = "_" + filters['product_name'].lower().replace(' ', '_').replace('/', '_')
+        product_slug = "_" + _sanitize_filename_part(filters['product_name'])
     elif len(filters['product_ids']) > 1:
         product_slug = f"_{len(filters['product_ids'])}_products"
     else:
         product_slug = ""
 
-    date_slug = (filters['start_date'] or 'earliest') + '_to_' + (filters['end_date'] or 'latest')
+    start_slug = _sanitize_filename_part(filters['start_date']) if filters['start_date'] else 'earliest'
+    end_slug = _sanitize_filename_part(filters['end_date']) if filters['end_date'] else 'latest'
+    date_slug = f"{start_slug}_to_{end_slug}"
     if filters['statuses']:
-        status_slug = "_".join(s.lower().replace(' ', '_') for s in filters['statuses'])
+        status_slug = "_".join(_sanitize_filename_part(s) for s in filters['statuses'])
         filename = f"cloth_tally_report_{school_slug}{product_slug}_{status_slug}_{date_slug}.pdf"
     else:
         filename = f"cloth_tally_report_{school_slug}{product_slug}_{date_slug}.pdf"

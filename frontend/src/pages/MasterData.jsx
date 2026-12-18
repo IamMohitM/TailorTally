@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { fetchAPI } from '../api';
+import { API_BASE_URL, fetchAPI } from '../api';
 import { useNotification } from '../components/Notification';
 
 export default function MasterData() {
@@ -66,7 +66,7 @@ export default function MasterData() {
     
     setLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/master-data/upload', {
+      const response = await fetch(`${API_BASE_URL}/master-data/upload`, {
         method: 'POST',
         body: formData,
       });

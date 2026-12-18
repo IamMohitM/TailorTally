@@ -467,6 +467,10 @@ function OrderLineRow({ line, onUpdate, masterData }) {
     }
 
     async function handleSave() {
+        if (!editData.quantity || editData.quantity <= 0) {
+            showToast("Quantity must be greater than 0.", "error");
+            return;
+        }
         try {
             await fetchAPI(`/orders/lines/${line.id}`, {
                 method: 'PUT',
@@ -476,11 +480,12 @@ function OrderLineRow({ line, onUpdate, masterData }) {
                 }
             });
             setIsEditing(false);
-            setAuthorizedPassword(null); // Clear password after save for security (optional)
+            setAuthorizedPassword(null);
+            showToast("Order item updated successfully.", "success");
             onUpdate();
         } catch (e) {
             console.error("Update failed", e);
-            alert("Failed to update line: " + (e.message || JSON.stringify(e)));
+            showToast("Could not update item: " + (e.message || "Unexpected error"), "error");
         }
     }
 
@@ -526,123 +531,33 @@ function OrderLineRow({ line, onUpdate, masterData }) {
     }
 
     async function handleDelivery() {
-        if (!deliveryQty || parseInt(deliveryQty) <= 0) return;
+        const parsedQty = parseInt(deliveryQty, 10);
+        if (!deliveryQty || isNaN(parsedQty) || parsedQty <= 0) {
+            showToast("Please enter a delivery quantity greater than 0.", "error");
+            return;
+        }
+        const parsedDate = deliveryDate ? new Date(deliveryDate) : null;
+        const dateIso = parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : null;
         try {
             await fetchAPI(`/orders/lines/${line.id}/deliveries`, {
                 method: 'POST',
                 body: JSON.stringify({ 
-                    quantity_delivered: parseInt(deliveryQty),
-                    date_delivered: new Date(deliveryDate).toISOString() 
+                    quantity_delivered: parsedQty,
+                    date_delivered: dateIso
                 })
             });
             setRecording(false);
             setDeliveryQty("");
+            showToast(`Recorded delivery of ${parsedQty} piece(s).`, "success");
             onUpdate();
         } catch (e) {
-            alert("Failed to record delivery");
+            showToast("Could not record delivery: " + e.message, "error");
         }
     }
-
-    // Helpers for Edit Mode
-    const selectedProduct = masterData.products.find(p => p.id == editData.product_id);
-    const availableSizes = selectedProduct ? selectedProduct.sizes : [];
 
     // --- RENDER LOGIC for GROUPING ---
     const isGroupStart = line.rowSpan > 0;
     const isHidden = line.rowSpan === 0;
-
-    if (isEditing) {
-        // When editing, we might break the table layout if we don't handle rowSpan.
-        // Ideally editing should be a modal or handle spans carefully.
-        // For simplicity, if editing, we force render standard cells (might glitch layout momentarily, or we can just render as single row)
-        // Let's render as a single row that basically overlays or replaces.
-        // BUT, since we have rowSpan in other rows, replacing just one <tr> might misalign columns if it was part of a span.
-        // PROPOSAL: If editing, temporarily treat as standalone?
-        // Actually, "Edit Item" is per line.
-        // If we edit a line that is NOT the group start, but part of a group, the 'Product' column is hidden.
-        // If we edit, we need to show the inputs.
-        // Simplest fix: If editing, render all columns for this row.
-        // However, the previous rows might still span over this one.
-        // This is tricky.
-        // Given the requirement, maybe we just pop a modal? Or just render inputs.
-        // Let's stick to inline edit, but acknowledge visual quirks or disable grouping for that row?
-        // Let's just try to render inputs. If it was hidden, it becomes visible? No, the `td` is hidden.
-        // If we are editing a child row (hidden Product col), and we show a Product dropdown... we can't because the cell doesn't exist.
-        // We'll keep the Product/School non-editable in this view or...
-        // Wait, the user can edit Product/School.
-        // If isEditing, maybe we render a special row.
-        return (
-             <tr>
-                <td colSpan="9" style={{ padding: '0' }}>
-                    <div style={{ padding: '20px', background: '#fff7ed', borderBottom: '2px solid #fdba74' }}>
-                        <div style={{ marginBottom: '15px' }}>
-                            <strong style={{ fontSize: '1.1rem', color: '#9a3412' }}>Editing: {line.product_name} ({line.size_label})</strong>
-                        </div>
-                         <div className="flex flex-wrap gap-6 items-end">
-                             <div className="flex flex-col gap-1">
-                                 <span className="text-sm font-semibold" style={{ color: '#666' }}>School</span>
-                                 <select 
-                                     className="input" 
-                                     value={editData.school_id || ""} 
-                                     onChange={e => {
-                                         const val = e.target.value;
-                                         setEditData({...editData, school_id: val === "" ? null : parseInt(val)});
-                                     }}
-                                     style={{ minWidth: '220px', height: '40px' }}
-                                 >
-                                     <option value="">Select School</option>
-                                     {masterData.schools.map(s => (
-                                         <option key={s.id} value={s.id}>{s.name}</option>
-                                     ))}
-                                 </select>
-                             </div>
-                             <div className="flex flex-col gap-1">
-                                 <span className="text-sm font-semibold" style={{ color: '#666' }}>Quantity</span>
-                                <input 
-                                    type="number" className="input" style={{ width: '100px', height: '40px' }}
-                                    value={editData.quantity} 
-                                    onChange={e => setEditData({...editData, quantity: parseInt(e.target.value) || 0})} 
-                                />
-                             </div>
-                              <div className="flex flex-col gap-1">
-                                <span className="text-sm font-semibold" style={{ color: '#666' }}>Given Cloth ({line.unit})</span>
-                                <input 
-                                    type="number" step="0.01" className="input" style={{ width: '120px', height: '40px' }}
-                                    value={editData.given_cloth || ""} 
-                                    onChange={e => setEditData({...editData, given_cloth: e.target.value === "" ? null : parseFloat(e.target.value)})} 
-                                />
-                             </div>
-                             <div className="flex gap-3">
-                                 <button className="btn success" onClick={handleSave} style={{ height: '40px', padding: '0 1.5rem', fontWeight: 'bold' }}>Save Changes</button>
-                                 <button className="btn secondary" onClick={() => setIsEditing(false)} style={{ height: '40px', padding: '0 1.5rem' }}>Cancel</button>
-                             </div>
-                         </div>
-                         
-                         {line.deliveries && line.deliveries.length > 0 && (
-                            <div style={{ marginTop: '20px', borderTop: '1px solid #fdba74', paddingTop: '15px' }}>
-                                <strong style={{ fontSize: '1rem', color: '#9a3412', display: 'block', marginBottom: '10px' }}>Manage Deliveries</strong>
-                                <ul style={{ paddingLeft: '0', listStyle: 'none' }}>
-                                    {line.deliveries.map(d => (
-                                        <li key={d.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px', background: '#fff', padding: '8px 12px', borderRadius: '4px', border: '1px solid #ffd8a8' }}>
-                                            <span>{formatDate(d.date_delivered)}</span>
-                                            <span><strong>{d.quantity_delivered}</strong> delivered</span>
-                                            <button 
-                                                className="btn danger" 
-                                                style={{ padding: '4px 8px', fontSize: '0.8rem', marginLeft: 'auto' }}
-                                                onClick={() => handleDeleteDelivery(d.id)}
-                                            >
-                                                Delete
-                                            </button>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </div>
-                         )}
-                    </div>
-                </td>
-             </tr>
-        );
-    }
 
     return (
         <>
@@ -703,6 +618,113 @@ function OrderLineRow({ line, onUpdate, masterData }) {
                 </td>
 
                 <td className="relative">
+                     {/* Edit Item Modal (rendered as modal so multi-size table rowSpan never breaks) */}
+                     {isEditing && (
+                        <div className="modal-overlay" style={{ zIndex: 120 }}>
+                            <div className="modal-content" style={{ maxWidth: '520px', textAlign: 'left' }}>
+                                <h3 className="modal-title" style={{ color: '#9a3412' }}>
+                                    Edit Item: {line.product_name} ({line.size_label})
+                                </h3>
+                                <div className="flex flex-col gap-3 mt-3">
+                                    <div className="form-group" style={{ marginBottom: 0 }}>
+                                        <label style={{ fontSize: '0.85rem' }}>School</label>
+                                        <select 
+                                            className="input" 
+                                            value={editData.school_id || ""} 
+                                            onChange={e => {
+                                                const val = e.target.value;
+                                                setEditData({...editData, school_id: val === "" ? null : parseInt(val, 10)});
+                                            }}
+                                        >
+                                            <option value="">No School / General</option>
+                                            {masterData.schools.map(s => (
+                                                <option key={s.id} value={s.id}>{s.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div className="flex gap-3">
+                                        <div className="form-group flex-1" style={{ marginBottom: 0 }}>
+                                            <label style={{ fontSize: '0.85rem' }}>Quantity</label>
+                                            <input 
+                                                type="number" min="1" className="input"
+                                                value={editData.quantity ?? ""} 
+                                                onChange={e => setEditData({...editData, quantity: e.target.value === "" ? "" : parseInt(e.target.value, 10)})} 
+                                            />
+                                        </div>
+                                        <div className="form-group flex-1" style={{ marginBottom: 0 }}>
+                                            <label style={{ fontSize: '0.85rem' }}>Given Cloth ({line.unit})</label>
+                                            <input 
+                                                type="number" step="0.01" className="input"
+                                                value={editData.given_cloth ?? ""} 
+                                                onChange={e => setEditData({...editData, given_cloth: e.target.value === "" ? null : parseFloat(e.target.value)})} 
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {line.deliveries && line.deliveries.length > 0 && (
+                                    <div style={{ marginTop: '16px', borderTop: '1px solid #e2e8f0', paddingTop: '12px' }}>
+                                        <strong style={{ fontSize: '0.9rem', color: '#9a3412', display: 'block', marginBottom: '8px' }}>
+                                            Manage Deliveries
+                                        </strong>
+                                        <ul style={{ paddingLeft: 0, listStyle: 'none', maxHeight: '160px', overflowY: 'auto', margin: 0 }}>
+                                            {line.deliveries.map(d => (
+                                                <li key={d.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '6px', background: '#fff7ed', padding: '6px 10px', borderRadius: '4px', border: '1px solid #fed7aa' }}>
+                                                    <span>{formatDate(d.date_delivered)}</span>
+                                                    <span><strong>{d.quantity_delivered}</strong> delivered</span>
+                                                    <button 
+                                                        className="btn danger" 
+                                                        style={{ padding: '3px 8px', fontSize: '0.78rem', marginLeft: 'auto' }}
+                                                        onClick={() => handleDeleteDelivery(d.id)}
+                                                    >
+                                                        Delete
+                                                    </button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+
+                                <div className="modal-actions mt-4">
+                                    <button
+                                        className="btn secondary"
+                                        onClick={() => { setIsEditing(false); setAuthorizedPassword(null); }}
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button className="btn success" onClick={handleSave}>Save Changes</button>
+                                </div>
+                            </div>
+                        </div>
+                     )}
+
+                     {/* Delivery History Modal (avoids breaking multi-size table rowSpan) */}
+                     {showHistory && (
+                        <div className="modal-overlay" style={{ zIndex: 110 }} onClick={() => setShowHistory(false)}>
+                            <div className="modal-content" style={{ maxWidth: '420px', textAlign: 'left' }} onClick={e => e.stopPropagation()}>
+                                <h3 className="modal-title">
+                                    Delivery Log — {line.product_name} ({line.size_label})
+                                </h3>
+                                {line.deliveries && line.deliveries.length > 0 ? (
+                                    <ul style={{ margin: '0.75rem 0', paddingLeft: '1.25rem', fontSize: '0.92rem' }}>
+                                        {line.deliveries.map(d => (
+                                            <li key={d.id} style={{ marginBottom: '0.4rem' }}>
+                                                {formatDate(d.date_delivered)}: <strong>{d.quantity_delivered}</strong> delivered
+                                            </li>
+                                        ))}
+                                    </ul>
+                                ) : (
+                                    <div style={{ fontStyle: 'italic', color: '#64748b', margin: '0.75rem 0' }}>
+                                        No deliveries recorded yet.
+                                    </div>
+                                )}
+                                <div className="modal-actions mt-4">
+                                    <button className="btn secondary" onClick={() => setShowHistory(false)}>Close</button>
+                                </div>
+                            </div>
+                        </div>
+                     )}
+
                      {/* Edit Confirmation Modal */}
                      {showEditConfirm && (
                         <div className="modal-overlay" style={{ zIndex: 100 }}>
@@ -849,24 +871,6 @@ function OrderLineRow({ line, onUpdate, masterData }) {
                     </div>
                 </td>
             </tr>
-            {showHistory && (
-                <tr>
-                    <td colSpan="9" style={{ background: '#f9f9f9', padding: '0.5rem 2rem' }}>
-                        <strong>Delivery History</strong>
-                        {line.deliveries && line.deliveries.length > 0 ? (
-                            <ul style={{ margin: '0.5rem 0', paddingLeft: '1.5rem', fontSize: '0.9rem' }}>
-                                {line.deliveries.map(d => (
-                                    <li key={d.id}>
-                                        {formatDate(d.date_delivered)}: <strong>{d.quantity_delivered}</strong> delivered
-                                    </li>
-                                ))}
-                            </ul>
-                        ) : (
-                            <div style={{ fontStyle: 'italic', color: '#777', margin: '0.5rem 0' }}>No deliveries recorded yet.</div>
-                        )}
-                    </td>
-                </tr>
-            )}
         </>
     )
 }

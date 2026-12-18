@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from io import BytesIO
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List
 from .. import models, schemas
@@ -145,6 +146,14 @@ def update_tailor(tailor_id: int, tailor: schemas.TailorCreate, db: Session = De
     for key, value in tailor.dict().items():
         setattr(db_tailor, key, value)
     
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"A tailor named '{tailor.name}' already exists. Please choose a different name."
+        )
     db.refresh(db_tailor)
     return db_tailor
 

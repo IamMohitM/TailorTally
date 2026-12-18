@@ -2,16 +2,17 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { fetchAPI } from '../api';
 import Combobox from '../components/Combobox';
+import { useNotification } from '../components/Notification';
 
 export default function CreateOrder() {
   const navigate = useNavigate();
+  const { showToast } = useNotification();
   const [tailors, setTailors] = useState([]);
   const [schools, setSchools] = useState([]);
   const [products, setProducts] = useState([]);
   
   const [selectedTailor, setSelectedTailor] = useState("");
   const [tailorEmail, setTailorEmail] = useState(""); // State for email
-  const [selectedSchool, setSelectedSchool] = useState("");
   const [orderDate, setOrderDate] = useState(new Date().toISOString().split('T')[0]);
   const [slipNo, setSlipNo] = useState("");
   const [notes, setNotes] = useState("");
@@ -67,30 +68,32 @@ export default function CreateOrder() {
   const handleCreateTailor = async (name) => {
       // Removed prompt for email. Created with name only.
       try {
-          const body = { name };
+          const body = { name: name.trim() };
           // email is optional and can be filled in the input later
 
           const newTailor = await fetchAPI('/master-data/tailors', {
               method: 'POST',
               body: JSON.stringify(body)
           });
-          setTailors([...tailors, newTailor]);
+          setTailors(prev => [...prev, newTailor]);
           setSelectedTailor(newTailor.id);
+          showToast(`Tailor "${newTailor.name}" added and selected.`, "success");
       } catch (e) {
-          alert("Failed to create tailor: " + e.message);
+          showToast("Could not create tailor: " + e.message, "error");
       }
   };
 
-  const handleCreateSchool = async (name) => {
+  const handleCreateSchool = async (tempId, name) => {
       try {
           const newSchool = await fetchAPI('/schools/', {
               method: 'POST',
-              body: JSON.stringify({ name })
+              body: JSON.stringify({ name: name.trim() })
           });
-          setSchools([...schools, newSchool]);
-          setSelectedSchool(newSchool.id);
+          setSchools(prev => [...prev, newSchool]);
+          updateProductEntry(tempId, 'schoolId', newSchool.id);
+          showToast(`School "${newSchool.name}" added and selected.`, "success");
       } catch (e) {
-          alert("Failed to create school: " + e.message);
+          showToast("Could not create school: " + e.message, "error");
       }
   };
 
@@ -135,11 +138,14 @@ export default function CreateOrder() {
 
 
   const handleSubmit = async () => {
-      if (!selectedTailor) return alert("Select a tailor");
+      if (!selectedTailor) {
+          showToast("Please select a tailor before creating the order.", "error");
+          return;
+      }
 
       // Check if email updated
       const currentTailor = tailors.find(t => t.id == selectedTailor);
-      if (currentTailor && currentTailor.email !== tailorEmail) {
+      if (currentTailor && (currentTailor.email || "") !== tailorEmail) {
           try {
              // Update tailor first
              const updated = await fetchAPI(`/master-data/tailors/${selectedTailor}`, {
@@ -147,10 +153,10 @@ export default function CreateOrder() {
                  body: JSON.stringify({ ...currentTailor, email: tailorEmail })
              });
              // Update local list
-             setTailors(tailors.map(t => t.id === selectedTailor ? updated : t));
+             setTailors(prev => prev.map(t => t.id == selectedTailor ? updated : t));
           } catch(e) {
               console.error("Failed to update tailor email", e);
-              if(!confirm("Failed to update tailor email. Continue creating order anyway?")) return;
+              if(!confirm(`Could not save the tailor's email (${e.message}). Continue creating the order anyway?`)) return;
           }
       }
 
@@ -163,28 +169,35 @@ export default function CreateOrder() {
           const groupId = entry.tempId.toString();
 
           Object.entries(entry.selections).forEach(([sizeId, data]) => {
-              if (data.quantity > 0) {
+              const parsedQty = parseInt(data.quantity, 10);
+              if (parsedQty > 0) {
                   orderLines.push({
                       product_id: entry.productId,
                       size_id: sizeId,
                       school_id: entry.schoolId || null, // Pass schoolId
                       rule_id: data.ruleId,
                       fabric_width_inches: data.fabricWidth,
-                      quantity: parseInt(data.quantity),
+                      quantity: parsedQty,
                       group_id: groupId,
-                      given_cloth: firstLineOfGroup ? (entry.given_cloth ? parseFloat(entry.given_cloth) : null) : null
+                      given_cloth: firstLineOfGroup ? (entry.given_cloth !== "" && entry.given_cloth != null ? parseFloat(entry.given_cloth) : null) : null
                   });
                   firstLineOfGroup = false;
               }
           });
       });
 
-      if (orderLines.length === 0) return alert("Add at least one item with quantity");
+      if (orderLines.length === 0) {
+          showToast("Please select at least one product and enter a quantity greater than 0.", "error");
+          return;
+      }
+
+      const parsedDate = orderDate ? new Date(orderDate) : null;
+      const createdAtIso = parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : null;
 
       const payload = {
           tailor_id: selectedTailor,
           // school_id: selectedSchool || null, // REMOVED
-          created_at: new Date(orderDate).toISOString(),
+          created_at: createdAtIso,
           slip_no: slipNo,
           notes,
           given_cloth: productEntries.reduce((acc, entry) => acc + (parseFloat(entry.given_cloth || 0)), 0),
@@ -197,9 +210,10 @@ export default function CreateOrder() {
               method: 'POST',
               body: JSON.stringify(payload)
           });
+          showToast("Order created successfully.", "success");
           navigate('/');
       } catch (e) {
-          alert("Failed to create order: " + e.message);
+          showToast("Could not create order: " + e.message, "error");
       }
   };
 
@@ -315,7 +329,7 @@ export default function CreateOrder() {
                 index={index} 
                 products={products}
                 schools={schools} // Pass schools
-                onCreateSchool={handleCreateSchool} // Pass handler
+                onCreateSchool={(name) => handleCreateSchool(entry.tempId, name)} // Pass handler with group tempId
                 onUpdate={(field, val) => updateProductEntry(entry.tempId, field, val)}
                 onRemove={() => removeProductEntry(entry.tempId)}
                 onAddProductEntry={addProductEntry}

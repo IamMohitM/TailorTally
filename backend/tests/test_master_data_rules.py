@@ -60,3 +60,66 @@ def test_rules_updated_via_csv_upload(client):
     products = client.get("/master-data/products").json()
     coat = next(p for p in products if p["name"] == "Test Coat")
     assert coat["sizes"][0]["material_rules"][0]["length_required"] == 2.4
+
+
+def test_update_tailor_persists_changes(client):
+    """PUT /master-data/tailors/{id} commits changes and handles duplicate names cleanly."""
+    tailors = client.get("/master-data/tailors").json()
+    assert len(tailors) >= 2
+    target = tailors[0]
+    other = tailors[1]
+
+    update_resp = client.put(
+        f"/master-data/tailors/{target['id']}",
+        json={
+            "name": target["name"],
+            "phone": "9876543210",
+            "email": "tailor@example.com",
+            "is_active": True,
+        },
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["email"] == "tailor@example.com"
+    assert update_resp.json()["phone"] == "9876543210"
+
+    # Re-fetch from DB to verify commit actually happened
+    refreshed = client.get("/master-data/tailors").json()
+    saved = next(t for t in refreshed if t["id"] == target["id"])
+    assert saved["email"] == "tailor@example.com"
+    assert saved["phone"] == "9876543210"
+
+    # Duplicate name should return 400 with a descriptive message, not 500
+    dup_resp = client.put(
+        f"/master-data/tailors/{target['id']}",
+        json={"name": other["name"], "phone": "9876543210", "email": "tailor@example.com"},
+    )
+    assert dup_resp.status_code == 400
+    assert "already exists" in dup_resp.json()["detail"].lower()
+
+
+def test_csv_upload_skips_blank_and_nan_rows_and_accepts_uppercase_ext(client):
+    """CSV upload ignores blank/NaN/negative rows and supports uppercase file extensions."""
+    csv_data = (
+        "Product Name,Category,Size Label,Size Order Index,Fabric Width (Inches),Length Required,Unit\n"
+        "Clean Tunic,Uniform,30,1,36,1.8,meters\n"
+        ",,,,,,meters\n"
+        "Missing Length,Uniform,32,2,36,,meters\n"
+        "Negative Length,Uniform,34,3,36,-1.5,meters\n"
+    ).encode("utf-8")
+
+    resp = client.post(
+        "/master-data/upload",
+        files={"file": ("MASTER_DATA.CSV", BytesIO(csv_data), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    stats = resp.json()["stats"]
+    assert stats["products_created"] == 1
+    assert stats["rules_created"] == 1
+    assert stats["rows_skipped"] == 3
+
+    products = client.get("/master-data/products").json()
+    names = [p["name"] for p in products]
+    assert "Clean Tunic" in names
+    assert "nan" not in [n.lower() for n in names]
+    assert "Missing Length" not in names
+    assert "Negative Length" not in names

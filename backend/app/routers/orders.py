@@ -1,12 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Header
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from .. import models, schemas
-from ..database import get_db
 from ..database import get_db
 from datetime import datetime
 from ..utils.email_utils import send_order_email
-from fastapi import Header
 from ..utils.security import verify_password
 
 router = APIRouter(
@@ -14,59 +13,116 @@ router = APIRouter(
     tags=["orders"]
 )
 
+def _format_missing_rule_message(db: Session, size_id: int, fabric_width: Optional[int] = None) -> str:
+    size = db.query(models.Size).filter(models.Size.id == size_id).first()
+    if size and size.product:
+        width_note = f' ({fabric_width}" width)' if fabric_width else ""
+        return (
+            f"No material rule found for {size.product.name} - Size {size.label}{width_note}. "
+            "Please upload or configure Master Data for this size first."
+        )
+    return f"No material rule found for Size ID {size_id}. Please check Master Data."
+
+
+def recalculate_order_status(order: models.Order, db: Session) -> None:
+    """Recalculate and persist order status from current line quantities and deliveries."""
+    db.refresh(order)
+    all_completed = True
+    any_delivered = False
+
+    for ol in order.order_lines:
+        db.refresh(ol)
+        d_qty = sum((d.quantity_delivered or 0) for d in ol.deliveries)
+        if d_qty > 0:
+            any_delivered = True
+        if d_qty < ol.quantity:
+            all_completed = False
+
+    if len(order.order_lines) == 0:
+        new_status = "Pending"
+    elif all_completed:
+        new_status = "Completed"
+    elif any_delivered:
+        new_status = "In Progress"
+    else:
+        new_status = "Pending"
+
+    if new_status != order.status:
+        order.status = new_status
+        db.commit()
+        db.refresh(order)
+
+
 @router.post("/", response_model=schemas.Order)
 def create_order(order: schemas.OrderCreate, db: Session = Depends(get_db)):
     # Verify Tailor exists
     tailor = db.query(models.Tailor).filter(models.Tailor.id == order.tailor_id).first()
     if not tailor:
-        raise HTTPException(status_code=400, detail="Tailor not found")
+        raise HTTPException(status_code=400, detail="Selected tailor was not found. Please select a valid tailor.")
 
-    db_order = models.Order(
-        tailor_id=order.tailor_id, 
-        # school_id=order.school_id, # REMOVED 
-        notes=order.notes,
-        slip_no=order.slip_no,
-        created_at=order.created_at or datetime.utcnow()
-    )
-    db.add(db_order)
-    db.commit()
-    db.refresh(db_order)
+    if not order.order_lines:
+        raise HTTPException(status_code=400, detail="Please add at least one item to the order.")
 
-    # Process Lines
-    for line in order.order_lines:
-        # Find Material Rule
-        if line.rule_id:
-            rule = db.query(models.MaterialRule).filter(models.MaterialRule.id == line.rule_id).first()
-        else:
-            query = db.query(models.MaterialRule).filter(models.MaterialRule.size_id == line.size_id)
-            if line.fabric_width_inches:
-                rule = query.filter(models.MaterialRule.fabric_width_inches == line.fabric_width_inches).first()
-            else:
-                rule = query.first()
-        
-        if not rule:
-            raise HTTPException(status_code=400, detail=f"No material rule found for Size ID {line.size_id}")
-
-        material_req = rule.length_required
-        total_req = material_req * line.quantity
-
-        db_line = models.OrderLine(
-            order_id=db_order.id,
-            product_id=line.product_id,
-            size_id=line.size_id,
-            school_id=line.school_id, # ADDED
-            fabric_width_inches=line.fabric_width_inches,
-            material_req_per_unit=material_req,
-            unit=rule.unit,
-            quantity=line.quantity,
-            total_material_req=total_req,
-            group_id=line.group_id,
-            given_cloth=line.given_cloth
+    try:
+        db_order = models.Order(
+            tailor_id=order.tailor_id,
+            # school_id=order.school_id, # REMOVED
+            notes=order.notes,
+            slip_no=order.slip_no,
+            created_at=order.created_at or datetime.utcnow()
         )
-        db.add(db_line)
-    
-    db.commit()
-    db.refresh(db_order)
+        db.add(db_order)
+        # Flush to obtain db_order.id without committing yet so any line error rolls back atomically
+        db.flush()
+
+        # Process Lines
+        for line in order.order_lines:
+            # Find Material Rule
+            if line.rule_id:
+                rule = db.query(models.MaterialRule).filter(models.MaterialRule.id == line.rule_id).first()
+            else:
+                query = db.query(models.MaterialRule).filter(models.MaterialRule.size_id == line.size_id)
+                if line.fabric_width_inches:
+                    rule = query.filter(models.MaterialRule.fabric_width_inches == line.fabric_width_inches).first()
+                else:
+                    rule = query.first()
+
+            if not rule:
+                err_msg = _format_missing_rule_message(db, line.size_id, line.fabric_width_inches)
+                db.rollback()
+                raise HTTPException(status_code=400, detail=err_msg)
+
+            material_req = rule.length_required
+            total_req = material_req * line.quantity
+
+            db_line = models.OrderLine(
+                order_id=db_order.id,
+                product_id=line.product_id,
+                size_id=line.size_id,
+                school_id=line.school_id, # ADDED
+                fabric_width_inches=line.fabric_width_inches,
+                material_req_per_unit=material_req,
+                unit=rule.unit,
+                quantity=line.quantity,
+                total_material_req=total_req,
+                group_id=line.group_id,
+                given_cloth=line.given_cloth
+            )
+            db.add(db_line)
+
+        db.commit()
+        db.refresh(db_order)
+    except HTTPException:
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="One or more selected products, sizes, or schools do not exist. Please refresh and try again."
+        )
+    except Exception:
+        db.rollback()
+        raise
     
     # Send Email
     try:
@@ -145,43 +201,9 @@ def record_delivery(line_id: int, delivery: schemas.DeliveryCreate, db: Session 
     db.refresh(db_delivery)
     
     # Update Order Status
-    # Logic: Check all lines in the order.
-    # If all lines have (delivered >= quantity), status = Completed
-    # If any delivery exists but not all completed, status = In Progress
-    # If no deliveries, status = Pending (usually starts here)
-    
     order = db.query(models.Order).filter(models.Order.id == line.order_id).first()
     if order:
-        # Force refresh of order and its relationships to ensure we see the new delivery
-        db.refresh(order)
-        
-        all_completed = True
-        any_delivered = False
-        
-        for ol in order.order_lines:
-            # Explicitly refresh the line or its deliveries if needed, 
-            # but usually refreshing order should cascade if configured, 
-            # or access triggers lazy load. 
-            # Safest is to sum manually from the relationship which will re-query if expired.
-            db.refresh(ol) 
-            d_qty = sum(d.quantity_delivered for d in ol.deliveries)
-            
-            if d_qty > 0:
-                any_delivered = True
-            
-            if d_qty < ol.quantity:
-                all_completed = False
-        
-        new_status = order.status
-        if all_completed and len(order.order_lines) > 0:
-            new_status = "Completed"
-        elif any_delivered:
-            new_status = "In Progress"
-        
-        if new_status != order.status:
-            order.status = new_status
-            db.commit()
-            db.refresh(order)
+        recalculate_order_status(order, db)
     
     return db_delivery
 
@@ -281,7 +303,10 @@ def update_order_line(
                 rule = query.first() # Default or only rule
         
         if not rule:
-             raise HTTPException(status_code=400, detail=f"No material rule found for Size ID {new_size_id}")
+             raise HTTPException(
+                 status_code=400,
+                 detail=_format_missing_rule_message(db, new_size_id, new_fabric_width)
+             )
              
         db_line.material_req_per_unit = rule.length_required
         db_line.unit = rule.unit
@@ -305,6 +330,13 @@ def update_order_line(
 
     db.commit()
     db.refresh(db_line)
+
+    # Recalculate parent order status in case quantity changed
+    if "quantity" in updates:
+        parent_order = db.query(models.Order).filter(models.Order.id == db_line.order_id).first()
+        if parent_order:
+            recalculate_order_status(parent_order, db)
+        db.refresh(db_line)
     
     # Re-map manually because db_line is just an OrderLine object, but we want the schema with computed fields
     # actually schemas.OrderLine needs relationships loaded. db_line has them lazy loaded usually.
@@ -367,8 +399,14 @@ def delete_order_line(line_id: int, x_admin_password: str = Header(None, alias="
     if not db_line:
         raise HTTPException(status_code=404, detail="Order Line not found")
         
+    order_id = db_line.order_id
     db.delete(db_line)
     db.commit()
+
+    parent_order = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if parent_order:
+        recalculate_order_status(parent_order, db)
+
     return {"message": "Order line deleted"}
 
 @router.delete("/deliveries/{delivery_id}")
@@ -393,29 +431,7 @@ def delete_delivery(delivery_id: int, x_admin_password: str = Header(None, alias
     if line:
         order = db.query(models.Order).filter(models.Order.id == line.order_id).first()
         if order:
-            db.refresh(order)
-            all_completed = True
-            any_delivered = False
-            
-            for ol in order.order_lines:
-                db.refresh(ol) 
-                d_qty = sum(d.quantity_delivered for d in ol.deliveries)
-                if d_qty > 0:
-                    any_delivered = True
-                if d_qty < ol.quantity:
-                    all_completed = False
-            
-            new_status = order.status
-            if all_completed and len(order.order_lines) > 0:
-                new_status = "Completed"
-            elif any_delivered:
-                new_status = "In Progress"
-            else:
-                new_status = "Pending"
-            
-            if new_status != order.status:
-                order.status = new_status
-                db.commit()
+            recalculate_order_status(order, db)
 
     return {"message": "Delivery deleted"}
 

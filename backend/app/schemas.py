@@ -77,7 +77,7 @@ class School(SchoolBase):
 # --- Delivery Schemas ---
 
 class DeliveryCreate(BaseModel):
-    quantity_delivered: int
+    quantity_delivered: int = Field(..., gt=0)
     date_delivered: Optional[datetime] = None
 
 class Delivery(BaseModel):

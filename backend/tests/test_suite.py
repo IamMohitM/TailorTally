@@ -289,3 +289,128 @@ def test_order_refresh_master_data(client, db):
     assert refreshed_line["total_material_req"] == new_length * qty
 
 
+def test_create_order_atomic_rollback_on_invalid_line(client):
+    """If any order line fails rule lookup, no orphaned empty order is committed."""
+    tailors = client.get("/master-data/tailors").json()
+    products = client.get("/master-data/products").json()
+    tailor_id = tailors[0]["id"]
+    product = products[0]
+    valid_size = product["sizes"][0]
+
+    # Create a new size with NO material rules
+    no_rule_size = client.post(
+        f"/master-data/products/{product['id']}/sizes",
+        json={"label": "NO_RULE_SIZE", "order_index": 999},
+    ).json()
+
+    orders_before = len(client.get("/orders/").json())
+
+    resp = client.post(
+        "/orders/",
+        json={
+            "tailor_id": tailor_id,
+            "order_lines": [
+                {"product_id": product["id"], "size_id": valid_size["id"], "quantity": 5},
+                {"product_id": product["id"], "size_id": no_rule_size["id"], "quantity": 3},
+            ],
+        },
+    )
+    assert resp.status_code == 400
+    assert "NO_RULE_SIZE" in resp.json()["detail"]
+
+    orders_after = len(client.get("/orders/").json())
+    assert orders_after == orders_before, "Orphaned order was committed despite line failure"
+
+
+def test_order_status_recalculates_on_line_edit_and_delete(client):
+    """Editing line quantity or deleting a line keeps parent order status accurate."""
+    tailors = client.get("/master-data/tailors").json()
+    products = client.get("/master-data/products").json()
+    tailor_id = tailors[0]["id"]
+    product = products[0]
+    size1 = product["sizes"][0]
+    size2 = product["sizes"][1]
+
+    # 1. Single-line order: deliver 10/10 -> Completed
+    order = client.post(
+        "/orders/",
+        json={
+            "tailor_id": tailor_id,
+            "order_lines": [{"product_id": product["id"], "size_id": size1["id"], "quantity": 10}],
+        },
+    ).json()
+    order_id = order["id"]
+    line_id = order["order_lines"][0]["id"]
+
+    assert client.post(
+        f"/orders/lines/{line_id}/deliveries",
+        json={"quantity_delivered": 10},
+    ).status_code == 200
+    assert client.get(f"/orders/{order_id}").json()["status"] == "Completed"
+
+    # Increase quantity to 15 -> should revert to In Progress
+    assert client.put(
+        f"/orders/lines/{line_id}",
+        json={"quantity": 15},
+        headers={"X-Admin-Password": "admin"},
+    ).status_code == 200
+    assert client.get(f"/orders/{order_id}").json()["status"] == "In Progress"
+
+    # Reduce quantity back to 10 -> should return to Completed
+    assert client.put(
+        f"/orders/lines/{line_id}",
+        json={"quantity": 10},
+        headers={"X-Admin-Password": "admin"},
+    ).status_code == 200
+    assert client.get(f"/orders/{order_id}").json()["status"] == "Completed"
+
+    # 2. Two-line order: complete line 1 (In Progress), then delete incomplete line 2 -> Completed
+    order2 = client.post(
+        "/orders/",
+        json={
+            "tailor_id": tailor_id,
+            "order_lines": [
+                {"product_id": product["id"], "size_id": size1["id"], "quantity": 5},
+                {"product_id": product["id"], "size_id": size2["id"], "quantity": 5},
+            ],
+        },
+    ).json()
+    line2_1 = order2["order_lines"][0]["id"]
+    line2_2 = order2["order_lines"][1]["id"]
+
+    assert client.post(
+        f"/orders/lines/{line2_1}/deliveries",
+        json={"quantity_delivered": 5},
+    ).status_code == 200
+    assert client.get(f"/orders/{order2['id']}").json()["status"] == "In Progress"
+
+    assert client.delete(
+        f"/orders/lines/{line2_2}",
+        headers={"X-Admin-Password": "admin"},
+    ).status_code == 200
+    assert client.get(f"/orders/{order2['id']}").json()["status"] == "Completed"
+
+
+def test_delivery_rejects_zero_and_negative_quantity(client):
+    """POST /orders/lines/{id}/deliveries rejects zero or negative quantities."""
+    tailors = client.get("/master-data/tailors").json()
+    products = client.get("/master-data/products").json()
+
+    order = client.post(
+        "/orders/",
+        json={
+            "tailor_id": tailors[0]["id"],
+            "order_lines": [
+                {"product_id": products[0]["id"], "size_id": products[0]["sizes"][0]["id"], "quantity": 10}
+            ],
+        },
+    ).json()
+    line_id = order["order_lines"][0]["id"]
+
+    zero_resp = client.post(f"/orders/lines/{line_id}/deliveries", json={"quantity_delivered": 0})
+    assert zero_resp.status_code == 422
+
+    neg_resp = client.post(f"/orders/lines/{line_id}/deliveries", json={"quantity_delivered": -3})
+    assert neg_resp.status_code == 422
+
+

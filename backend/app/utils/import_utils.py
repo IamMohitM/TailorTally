@@ -1,3 +1,4 @@
+import math
 import pandas as pd
 from sqlalchemy.orm import Session
 from .. import models
@@ -7,15 +8,19 @@ logger = logging.getLogger(__name__)
 
 def process_master_data_file(file_obj, db: Session, filename: str):
     logger.info(f"Processing file: {filename}")
+    lower_name = (filename or "").lower()
     
     # Read the file initially with no header processing to inspect rows
-    if filename.endswith('.csv'):
+    if lower_name.endswith('.csv'):
         # using header=None to read everything as data first
         df_raw = pd.read_csv(file_obj, header=None)
-    elif filename.endswith(('.xls', '.xlsx')):
+    elif lower_name.endswith(('.xls', '.xlsx')):
         df_raw = pd.read_excel(file_obj, header=None)
     else:
-        raise ValueError("Unsupported file format. Please use .csv or .xlsx")
+        raise ValueError("Unsupported file format. Please upload a .csv, .xls, or .xlsx file.")
+
+    if df_raw.empty:
+        raise ValueError("The uploaded file is empty. Please upload a file with header and data rows.")
 
     # Expected columns validation
     expected_cols = [
@@ -84,63 +89,95 @@ def process_master_data_file(file_obj, db: Session, filename: str):
         "products_updated": 0,
         "sizes_created": 0,
         "rules_created": 0,
-        "rules_updated": 0
+        "rules_updated": 0,
+        "rows_skipped": 0
     }
 
     try:
         for index, row in df.iterrows():
-            product_name = str(row['Product Name']).strip()
-            category = str(row['Category']).strip() if pd.notna(row['Category']) else 'General'
-            size_label = str(row['Size Label']).strip()
-            
-            # Size Index
-            try:
-                size_index = int(row['Size Order Index'])
-            except ValueError:
-                size_index = 0
-                
-            # Rule details
-            fabric_width = row['Fabric Width (Inches)']
-            fabric_width = int(fabric_width) if pd.notna(fabric_width) and str(fabric_width).strip() != '' else None
-            
-            try:
-                length_req = float(row['Length Required'])
-            except ValueError:
-                logger.warning(f"Row {index+2}: Invalid length required. Skipping.")
+            raw_product = row['Product Name']
+            raw_size = row['Size Label']
+
+            # Skip blank / trailing empty rows instead of creating literal "nan" entries
+            if pd.isna(raw_product) or pd.isna(raw_size):
+                stats["rows_skipped"] += 1
                 continue
-                
-            unit = str(row['Unit']).strip().lower() if pd.notna(row['Unit']) else 'meters'
+
+            product_name = str(raw_product).strip()
+            size_label = str(raw_size).strip()
+            if not product_name or not size_label:
+                stats["rows_skipped"] += 1
+                continue
+
+            category = str(row['Category']).strip() if pd.notna(row['Category']) and str(row['Category']).strip() else 'General'
+
+            # Size Index
+            raw_size_index = row['Size Order Index']
+            if pd.isna(raw_size_index) or str(raw_size_index).strip() == '':
+                size_index = 0
+            else:
+                try:
+                    size_index = int(float(raw_size_index))
+                except (ValueError, TypeError):
+                    size_index = 0
+
+            # Fabric Width
+            raw_fabric_width = row['Fabric Width (Inches)']
+            if pd.isna(raw_fabric_width) or str(raw_fabric_width).strip() == '':
+                fabric_width = None
+            else:
+                try:
+                    fabric_width = int(float(raw_fabric_width))
+                except (ValueError, TypeError):
+                    logger.warning(f"Row {index+2}: Invalid fabric width '{raw_fabric_width}'. Skipping.")
+                    stats["rows_skipped"] += 1
+                    continue
+
+            # Length Required (reject NaN, inf, non-numeric, or negative values)
+            raw_length = row['Length Required']
+            if pd.isna(raw_length) or str(raw_length).strip() == '':
+                logger.warning(f"Row {index+2}: Missing length required. Skipping.")
+                stats["rows_skipped"] += 1
+                continue
+            try:
+                length_req = float(raw_length)
+            except (ValueError, TypeError):
+                logger.warning(f"Row {index+2}: Invalid length required '{raw_length}'. Skipping.")
+                stats["rows_skipped"] += 1
+                continue
+            if not math.isfinite(length_req) or length_req < 0:
+                logger.warning(f"Row {index+2}: Non-finite or negative length required '{raw_length}'. Skipping.")
+                stats["rows_skipped"] += 1
+                continue
+
+            unit = str(row['Unit']).strip().lower() if pd.notna(row['Unit']) and str(row['Unit']).strip() else 'meters'
 
             # 1. Product
             product = db.query(models.Product).filter(models.Product.name == product_name).first()
             if not product:
                 product = models.Product(name=product_name, category=category)
                 db.add(product)
-                db.commit()
-                db.refresh(product)
+                db.flush()
                 stats["products_created"] += 1
             else:
                 if product.category != category:
                     product.category = category
-                    db.commit()
                     stats["products_updated"] += 1
 
             # 2. Size
             size = db.query(models.Size).filter(
-                models.Size.product_id == product.id, 
+                models.Size.product_id == product.id,
                 models.Size.label == size_label
             ).first()
-            
+
             if not size:
                 size = models.Size(product_id=product.id, label=size_label, order_index=size_index)
                 db.add(size)
-                db.commit()
-                db.refresh(size)
+                db.flush()
                 stats["sizes_created"] += 1
             else:
                 if size.order_index != size_index:
                     size.order_index = size_index
-                    db.commit()
 
             # 3. Material Rule
             if fabric_width is None:
@@ -158,7 +195,6 @@ def process_master_data_file(file_obj, db: Session, filename: str):
                 if rule.length_required != length_req or rule.unit != unit:
                     rule.length_required = length_req
                     rule.unit = unit
-                    db.commit()
                     stats["rules_updated"] += 1
             else:
                 rule = models.MaterialRule(
@@ -168,11 +204,12 @@ def process_master_data_file(file_obj, db: Session, filename: str):
                     unit=unit
                 )
                 db.add(rule)
-                db.commit()
                 stats["rules_created"] += 1
-                
+
+        db.commit()
         return stats
 
     except Exception as e:
+        db.rollback()
         logger.error(f"Error during import: {e}")
         raise e
